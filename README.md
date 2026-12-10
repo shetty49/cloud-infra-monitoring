@@ -1,320 +1,631 @@
 # Cloud Monitoring
 
-A provider-neutral starting point for monitoring cloud accounts, activity, costs, and alerts.
-The project targets Java 8 and Spring Boot 2.7.18.
+Cloud Monitoring is a local web application for checking basic activity, costs, alerts, and
+indexed resources in AWS accounts. It is designed as a small, understandable starting point:
+connect an AWS identity, register accounts, and use one dashboard instead of switching between
+AWS pages for every check.
 
-## Run
+**Current scope:** AWS features are implemented. OCI is shown as a future provider but cannot be
+connected yet. This is a local development application, not a hosted or production-ready
+multi-user security product.
 
-Requires Java 8 and Maven 3.6 or newer.
+Repository: <https://github.com/shetty49/cloud-infra-monitoring>
+
+## What this application does
+
+| Area | What you can do |
+| --- | --- |
+| Accounts | Create local organization labels, verify an AWS account, and register it with a display name and optional IAM role ARN. |
+| Sign-in | Start AWS CLI sign-in from the Accounts page and verify the resulting AWS identity. The app does not ask for AWS passwords, MFA codes, or access keys. |
+| Activity | Review selected AWS console sign-ins, role/session events, and CloudTrail management changes across registered accounts. |
+| Billing | Generate a daily cost summary, view AWS Cost Explorer service/usage-type costs, and view reported Free Tier offer usage. |
+| Alerts | Review important successful changes, sustained EC2 CPU usage, and optional monthly budget conditions. Acknowledge or dismiss alerts. |
+| Resources | Search resources indexed by AWS Resource Explorer and refine the results in the browser. |
+
+This app reads AWS data through AWS APIs. It does not create, modify, or delete AWS resources.
+The only AWS role operation is `sts:AssumeRole` when you connect a target account through a role.
+
+## Important limitations — read before connecting accounts
+
+- **Local only:** the app binds to `127.0.0.1` and has no application sign-in, user accounts,
+  authorization, or tenant isolation. Do not expose it to the internet, a shared network, or
+  untrusted users.
+- **Temporary storage:** the account registry and billing snapshots use an in-memory H2 database.
+  Activity, alert rules, alerts, and caches are also held in memory. Restarting the app clears
+  this data.
+- **AWS account setup is not automated:** this app can verify and use an existing IAM role, but
+  it does not create target-account roles, change trust policies, enable AWS services, or connect
+  AWS Organizations for you. An AWS administrator must prepare cross-account access.
+- **Not a complete security product:** CloudTrail Event History and the selected event types do
+  not represent every sign-in or security signal. The app does not monitor sign-ins to this
+  application or to external identity providers.
+- **No external notifications:** alerts appear in the web UI. The app does not send email, SMS,
+  Slack, or pager notifications.
+- **AWS only today:** OCI registration is disabled until an OCI identity-verification and service
+  integration are implemented.
+- **Billing is an estimate/view of AWS data, not an invoice:** Cost Explorer data can be delayed,
+  estimated, or adjusted later.
+
+## How the account model works
+
+There are two different things called an “organization” in this project:
+
+1. A **Cloud Monitoring organization** is a local label used to group accounts in this app. For
+   example, you might create `Engineering` or `Sandbox`.
+2. An **AWS Organization** is an AWS service for centrally managing AWS accounts. This app does
+   not create, query, or manage AWS Organizations.
+
+The app also assigns each registered account a local record ID. In API URLs, `{accountId}` means
+that local record ID, **not** the AWS 12-digit account number. The UI shows the AWS account number
+and uses the local ID behind the scenes.
+
+For an AWS account:
+
+- The **AWS account ID** is the 12-digit number identifying the AWS account.
+- A **role ARN** identifies an IAM role in that account, for example
+  `arn:aws:iam::123456789012:role/CloudMonitoringReadOnly`.
+- The app uses the AWS identity on the computer running the app as its source identity.
+- For a different account, it asks AWS STS to assume the configured role and uses the temporary
+  role credentials for read-only monitoring calls.
+- If no role ARN is supplied, the app looks for the configured default role name,
+  `CloudMonitoringReadOnly`, in the target account. For the source account itself, an explicit
+  target role is not required when the signed-in identity already belongs to that account.
+
+## Requirements
+
+Install these on the computer where the app will run:
+
+1. **Java Development Kit (JDK) 8.** Check with `java -version`. Maven must also use Java 8; check
+   the Java version printed by `mvn -version`. See [Adoptium's Java downloads](https://adoptium.net/temurin/releases/?version=8)
+   or your organization's approved JDK source.
+2. **Apache Maven 3.6 or newer.** Check with `mvn -version`. See the
+   [Maven installation guide](https://maven.apache.org/install.html).
+3. **AWS CLI version 2.32.0 or newer** for the in-app AWS sign-in button. Check with
+   `aws --version`. Install or update it using the
+   [AWS CLI installation guide](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html).
+4. An AWS identity that can sign in through `aws login`. Use a dedicated, non-root identity. The
+   identity may need the AWS-managed `SignInLocalDevelopmentAccess` policy; ask your AWS
+   administrator if sign-in is denied.
+5. Network access from the computer to AWS APIs used by the features you enable.
+
+The commands below use a macOS/Linux shell. On Windows, use the equivalent PowerShell syntax and
+make sure Maven and the app use the intended JDK 8.
+
+## Start the application
+
+### 1. Clone the repository
+
+```sh
+git clone https://github.com/shetty49/cloud-infra-monitoring.git
+cd cloud-infra-monitoring
+```
+
+### 2. Check Java, Maven, and AWS CLI
+
+```sh
+java -version
+mvn -version
+aws --version
+```
+
+If `mvn -version` reports a Java version other than 1.8, configure `JAVA_HOME` to point to your
+JDK 8 installation before starting Maven. For example, on macOS, find installed JDKs with:
+
+```sh
+/usr/libexec/java_home -V
+```
+
+Then set `JAVA_HOME` to the path for JDK 8 in your shell. Do not use the project’s compiled
+`target/classes` folder as a standalone Java classpath; that omits Spring and AWS dependencies.
+Use Maven or the packaged JAR instead.
+
+### 3. Configure the AWS CLI profiles used by the app
+
+The application uses two profile names:
+
+- `cloud-monitoring-java-login` is the profile passed to `aws login`.
+- `cloud-monitoring-java-login-sdk` is the AWS SDK profile. It obtains short-lived credentials
+  from the first profile through AWS CLI’s `credential_process`.
+
+Create/configure the SDK profile once:
+
+```sh
+aws configure set credential_process \
+  'aws configure export-credentials --profile cloud-monitoring-java-login --format process' \
+  --profile cloud-monitoring-java-login-sdk
+aws configure set region us-east-1 --profile cloud-monitoring-java-login-sdk
+```
+
+This does not put AWS credentials in the project. The AWS CLI manages the sign-in session in your
+local AWS configuration. Do not paste credentials into the app, source files, or this repository.
+
+### 4. Start the app
 
 ```sh
 mvn spring-boot:run
 ```
 
-Check service health at `http://localhost:8080/actuator/health`.
+Wait until Spring Boot reports that it has started. In another browser tab, open:
 
-The account registry currently uses an in-memory H2 database. Data is cleared when the
-application stops; this is for local development only, not production storage.
-The application binds to `127.0.0.1` by default because authentication has not been added yet.
+- Dashboard: <http://127.0.0.1:8080/>
+- Accounts: <http://127.0.0.1:8080/accounts.html>
+- Activity: <http://127.0.0.1:8080/activity.html>
+- Resources: <http://127.0.0.1:8080/resources.html>
+- Alerts: <http://127.0.0.1:8080/alerts.html>
+- Health check: <http://127.0.0.1:8080/actuator/health>
 
-## Account registry API
+To stop the app, return to the terminal and press **Ctrl+C**.
 
-Open `http://127.0.0.1:8080/accounts.html` to create organizations, verify and register AWS
-accounts, and view all registered accounts. The billing dashboard at `http://127.0.0.1:8080/`
-uses the same account registry.
+## First-time setup in the app
 
-Create an organization:
+### Connect the AWS account used to sign in
 
-```http
-POST /api/v1/organizations
-Content-Type: application/json
+1. Open **Accounts**.
+2. Choose **Sign in to AWS and verify**. You can do this before creating an organization.
+3. Complete the AWS browser sign-in, including MFA if AWS asks for it. The app starts the local
+   AWS CLI process and checks the caller identity with AWS STS.
+4. Confirm the displayed account ID is the account you intend to use.
+5. Create a local organization label, such as `Personal` or `Engineering`.
+6. In **Register a cloud account**, select the organization, choose **AWS**, enter the AWS
+   account ID, and give it a recognizable name.
+7. Leave the role ARN blank if this is the same account as the verified source identity and you
+   want to use that identity directly. Otherwise, prepare a target role first (see
+   [Connect another AWS account](#connect-another-aws-account)).
+8. Select **Verify account**, review the result, then select **Add account**.
+9. Open the **Dashboard**, **Activity**, **Resources**, or **Alerts** page and choose the
+   registered account where prompted.
 
-{"name":"Engineering"}
-```
+### Connect another AWS account
 
-Register an account under that organization's returned ID:
+The app cannot create a role in another account. For each target account, an AWS administrator
+must create or approve a role and configure its trust and permissions. This is a one-time AWS
+setup per target account; afterward, you can register the role in the app.
 
-```http
-POST /api/v1/organizations/{organizationId}/accounts
-Content-Type: application/json
+1. **Find the source identity.** Sign in on the Accounts page and note the verified source
+   account. If you do not know which IAM user or role the CLI uses, ask your AWS administrator
+   to identify it.
+2. **Sign in to the target account** using an AWS identity allowed to manage IAM roles.
+3. In the AWS console, open **IAM → Roles → Create role**. Choose **AWS account** as the trusted
+   entity type and enter the source AWS account ID. This creates the target side of the trust
+   relationship. For tighter trust, have an administrator restrict the trust to the specific
+   source IAM user or role instead of every identity in that account.
+4. On the role's **Add permissions** step, add a read-only permissions policy for the features
+   you will use. Use the action names in [AWS permissions by feature](#aws-permissions-by-feature)
+   and your organization's resource-scoping standards. Do not attach `AdministratorAccess`.
+5. Name the role `CloudMonitoringReadOnly` to use the app's default, or choose another name.
+   Create the role and copy its complete role ARN from the role summary page.
+6. In the **source account**, allow the source IAM identity or permission set to call
+   `sts:AssumeRole` on that target role. Both sides are required: the source needs permission to
+   assume the role, and the target role must trust the source.
+7. Return to **Accounts**, create or select a local organization label, enter the target AWS
+   account's 12-digit ID, and paste the target role ARN if it is not the default role.
+8. Select **Verify account**. The app asks STS to assume the target role and checks that AWS
+   returned the account ID you entered.
+9. Select **Add account**. The registered account should now be available in the dashboard and
+   monitoring pages.
 
-{"provider":"AWS","providerAccountId":"123456789012","name":"Production",
- "roleArn":"arn:aws:iam::123456789012:role/CustomReadOnly"}
-```
+If the role ARN is blank, the app constructs
+`arn:aws:iam::<target-account-id>:role/CloudMonitoringReadOnly`. If your role has a different
+name or path, enter its complete IAM role ARN. The account ID embedded in the ARN must match the
+account ID field. For AWS's guided background on this setup, see the
+[cross-account role tutorial](https://docs.aws.amazon.com/IAM/latest/UserGuide/tutorial_cross-account-with-roles.html)
+and [IAM security best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html).
 
-An organization is an app-only grouping label; it does not create or connect an AWS Organization.
-Use `GET /api/v1/organizations` to list organizations, `GET /api/v1/accounts` to list registered
-accounts across organizations, and `GET /api/v1/organizations/{organizationId}/accounts` to list
-accounts for one organization.
+### Multi-account and multi-user behavior
 
-AWS account registration requires an identity check before saving. First verify the entered
-12-digit account ID and optional target role ARN against the credentials already configured for
-the running app:
+You can register multiple AWS accounts under one or more local organization labels. Each account
+uses the source credentials on the computer running Cloud Monitoring, plus that account’s
+configured role when needed. This is **not** automatic AWS Organizations discovery: add each
+account yourself, and arrange each target role’s access separately.
 
-```http
-POST /api/v1/aws/connection-check
-Content-Type: application/json
+This local version is intended for one trusted operator on one computer. It does not provide
+shared-user login, per-user permissions, or safe multi-tenant separation.
 
-{"providerAccountId":"123456789012","roleArn":"arn:aws:iam::123456789012:role/CustomReadOnly"}
-```
+## AWS permissions by feature
 
-Leave `roleArn` out to use `cloud-monitoring.aws.default-role-name` (default
-`CloudMonitoringReadOnly`) in the target account. Provide a full ARN when the role has a different
-name or path. The create-account endpoint repeats verification before saving. The registry stores
-account metadata and the optional role ARN, never credentials. OCI registration is rejected until
-an OCI authentication and identity-verification flow is implemented.
+Give only the permissions needed for the features you intend to use. These are AWS IAM action
+names the app calls; they are not an instruction to grant administrator access. The role’s trust
+relationship and the source identity’s `sts:AssumeRole` permission are separate requirements.
+Have an AWS administrator review your organization’s permission and resource-scoping standards.
 
-## AWS connection check
+| Feature | Required AWS access |
+| --- | --- |
+| Verify the source identity | The app calls STS `GetCallerIdentity` to confirm who signed in. |
+| Verify/use a cross-account role | Source identity: `sts:AssumeRole` for the target role. Target role: trust the source identity. |
+| Activity timeline | `cloudtrail:LookupEvents`; `ec2:DescribeRegions` is used to discover enabled Regions. |
+| Daily billing report and daily cost data | `ce:GetCostAndUsage`; reports also use `ce:GetCostForecast`. |
+| Service cost breakdown | `ce:GetCostAndUsage`. |
+| Free Tier usage | `freetier:GetFreeTierUsage`. |
+| Resource inventory | `resource-explorer-2:Search` and a usable default Resource Explorer view in the configured search Region. |
+| EC2 CPU alerts | `ec2:DescribeRegions`, `ec2:DescribeInstances`, and `cloudwatch:GetMetricData`. |
 
-The AWS connection checks and service clients use the explicit AWS SDK profile configured by
-`cloud-monitoring.aws.credentials-profile` (default `cloud-monitoring-java-login-sdk`), so the
-identity checked by STS is the same profile the local sign-in flow refreshes.
-For local development, the Accounts page can start Builder ID sign-in through the AWS CLI.
-The CLI opens the browser for authentication (including MFA when configured), and the app
-never requests or stores AWS passwords, MFA codes, or access keys. The VS Code launch configuration uses
-`cloud-monitoring-java-login-sdk`. That source identity is used directly for its own account; for
-a different account or a different target role, the app calls STS `AssumeRole` and uses the returned
-temporary credentials for verification and Cost Explorer requests. If an override ARN identifies
-the role already active in the source identity, the app verifies that identity without attempting
-to assume the same role again.
+Cost Explorer and Free Tier APIs are called in `us-east-1`. Resource Explorer uses
+`cloud-monitoring.aws.resource-explorer.region`, which defaults to the general AWS Region
+setting. Activity and CPU checks discover enabled Regions; if `ec2:DescribeRegions` is missing,
+the app warns and falls back to the configured default Region, so coverage is partial.
 
-The app-initiated sign-in uses the `cloud-monitoring-java-login` profile and requires AWS CLI
-version 2.32.0 or later. The SDK profile `cloud-monitoring-java-login-sdk` exports credentials from
-that login profile. Set up
-the profiles as follows if they are not already configured:
+When monitoring the same account as the signed-in identity without assuming another role, that
+source identity needs the applicable feature permissions listed above. For a different account,
+grant the data permissions to the target role; keep the source identity's cross-account
+`sts:AssumeRole` permission scoped to the intended target role.
+
+The app does not enable CloudTrail, Cost Explorer, Resource Explorer, or EC2 detailed monitoring.
+Enable Cost Explorer in the AWS billing console before requesting billing data if it is not
+already enabled. Resource Explorer must already have indexing and a default view configured in
+the target account. For Resource Explorer searches, enable indexing in the Regions you need and
+configure a default view in the search Region; use an aggregator index for multi-Region results.
+
+## Using each page
+
+### Dashboard — cost report
+
+Open <http://127.0.0.1:8080/> and select an AWS account, then choose **Generate bill**. The
+summary contains:
+
+- **Current month cost:** month-to-date AWS `UnblendedCost`.
+- **Predicted cost:** current month-to-date cost plus Cost Explorer’s forecast for the rest of
+  the month, when AWS has enough history to provide a forecast.
+- **Last month:** the previous completed calendar month.
+- **Last month this time:** last month through the matching day of the month.
+
+The app stores the first report generated for an account on a UTC calendar day. Generating again
+that day reuses the saved snapshot; it does not refresh the AWS cost data. The report history
+shows up to 365 saved snapshots, subject to the in-memory H2 database being available.
+
+#### Service costs and Free Tier usage
+
+These are separate datasets. Select an account, choose the date range, then explicitly load
+**Service costs** or **Free Tier usage**. Changing the date range and filtering already-loaded
+rows in the browser does not call AWS again.
+
+- Service costs are grouped by AWS service and usage type for the selected inclusive date range.
+  They show `UnblendedCost`, including credits/adjustments returned by Cost Explorer.
+- Free Tier usage shows offers reported by AWS, actual and forecast usage, and offer limits. It
+  is not a complete list of all potentially free services and is not a bill.
+- Results are cached in memory for one hour. Select **Bypass 1-hour cache** to request fresh data.
+
+#### Cost freshness and possible charges
+
+Cost Explorer data is not real-time and can be delayed by 24 hours or more. Current-period
+values can be estimated and AWS may later adjust them. Cost Explorer API requests may incur
+charges; check current [AWS Cost Explorer pricing](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/)
+before repeatedly forcing refreshes. The app does not generate an invoice or calculate the
+final amount due.
+
+### Activity — sign-ins and administrative changes
+
+Open <http://127.0.0.1:8080/activity.html>. The page combines:
+
+- AWS `ConsoleLogin` events, including successful and failed logins.
+- Selected role/session events: `AssumeRole`, `AssumeRoleWithSAML`,
+  `AssumeRoleWithWebIdentity`, `GetSessionToken`, and `GetFederationToken`.
+- CloudTrail management events marked as write/change events. Read-only management calls and
+  AWS service-to-service role sessions are excluded.
+
+Use the **All activity**, **Sign-ins**, and **Admin changes** views and filters for time range,
+category, account, Region, result, and text search. Select a row to inspect the identity/role,
+source IP, client, resource, event ID, request parameters, response, and errors recorded by
+CloudTrail. An assumed-role event may identify a role session rather than the human who started
+it; the app displays the recorded identity and does not guess the person.
+
+The app checks registered AWS accounts every 30 seconds and the open browser page refreshes its
+activity data periodically. Up to 500 recent events are returned by the API. CloudTrail Event
+History retains up to 90 days of management events. The app reads this Event History; it does not
+require you to create a trail for these management-event lookups. On a first scan, the app can
+query that history; after that, it re-scans with an overlap to catch late events.
+
+This is not a universal authentication log. It does not capture sign-ins to the Cloud Monitoring
+web page, third-party identity-provider events that are not in CloudTrail, or CloudTrail data
+events such as every object read. Sign-ins appear in Activity but do not by themselves create an
+important alert.
+
+### Alerts — important conditions
+
+Open <http://127.0.0.1:8080/alerts.html>. Alert rules are configured per registered AWS account.
+Defaults enable:
+
+- Successful network/security configuration changes.
+- Resource deletions.
+- Selected sensitive IAM identity/access changes.
+- Sustained EC2 CPU at or above 90%.
+
+The CPU threshold can be changed from 1% to 100%. An alert is raised only when both of the latest
+two consecutive five-minute CPU averages meet the threshold (about ten minutes). The CPU monitor
+checks running instances across enabled Regions every five minutes by default. Newly launched
+instances may not have enough metric history yet.
+
+An optional monthly budget can raise a **high** alert when the forecast reaches the budget and a
+**critical** alert when actual month-to-date cost reaches it. Budget evaluation happens when a
+daily billing report is generated or its saved snapshot is reused. It does not make an extra
+Cost Explorer request.
+
+Alerts can be acknowledged or dismissed. Dismissing an alert is not the same as fixing the
+underlying AWS condition. Some critical actions include disabling/stopping CloudTrail, changing
+role trust, changing access keys, or deleting critical resources. CPU and budget alerts update as
+the condition changes. The page also displays monitoring warnings when permissions or AWS
+services prevent a check from completing.
+
+Alerts, alert history, and rule settings are in memory and disappear when the app stops.
+
+### Resources — indexed AWS inventory
+
+Open <http://127.0.0.1:8080/resources.html>, select an AWS account, and search the account’s
+AWS Resource Explorer view. The default query is `*`; Resource Explorer syntax such as
+`service:ec2` can narrow the AWS-side search. The page’s service, Region, resource type, and
+text filters refine the loaded results locally.
+
+Results are cached for 15 minutes. Select **Bypass 15-minute cache** to search AWS again. The
+search returns at most 1,000 resources. Resource Explorer’s index and view determine what can be
+found, so this is not a complete live inventory or a health check. “Last reported to index” is
+the index report time, not the resource’s health or last-modified time.
+
+The app does not configure Resource Explorer. Enable it and set up a default view in the search
+Region in AWS first. To search across Regions, configure an aggregator index in that Region and
+enable indexing in the Regions you want included.
+
+### Accounts — local account registry
+
+Open <http://127.0.0.1:8080/accounts.html> to create local organization labels, sign in, verify
+AWS identity, register accounts, and see all registered accounts. The connection check verifies
+identity; it does not test every service permission required by billing, activity, resources, or
+alerts. Each feature can still report a permission warning/error when you first use it.
+This version does not provide account edit or delete controls.
+
+## API reference
+
+All endpoints are local and currently have no application authentication. Keep the service
+bound to localhost. In these paths, `{accountId}` is the Cloud Monitoring account record ID
+returned by `GET /api/v1/accounts`, not the AWS 12-digit account number.
+
+### Organizations and accounts
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/v1/organizations` | Create a local organization label. JSON: `{"name":"Engineering"}`. |
+| `GET` | `/api/v1/organizations` | List local organization labels. |
+| `POST` | `/api/v1/aws/connection-check` | Verify a 12-digit AWS account ID and optional role ARN before registration. |
+| `POST` | `/api/v1/organizations/{organizationId}/accounts` | Verify and register an AWS account under a local organization. |
+| `GET` | `/api/v1/organizations/{organizationId}/accounts` | List accounts under one local organization. |
+| `GET` | `/api/v1/accounts` | List all registered accounts. |
+| `POST` | `/api/v1/accounts/{accountId}/connection-test` | Verify access for a registered account. |
+
+Example request to verify an account before registration:
 
 ```sh
-aws login --profile cloud-monitoring-java-login --region us-east-1
-aws configure set credential_process \
-  'aws configure export-credentials --profile cloud-monitoring-java-login --format process' \
-  --profile cloud-monitoring-java-login-sdk
-aws configure set region us-east-1 --profile cloud-monitoring-java-login-sdk
-AWS_PROFILE=cloud-monitoring-java-login-sdk mvn spring-boot:run
+curl -X POST http://127.0.0.1:8080/api/v1/aws/connection-check \
+  -H 'Content-Type: application/json' \
+  -d '{"providerAccountId":"123456789012","roleArn":"arn:aws:iam::123456789012:role/CloudMonitoringReadOnly"}'
 ```
 
-The CLI manages the Builder ID session and source credentials; the app does not store credentials.
-The login button is for local development only and is disabled if the application binds to a
-non-loopback address. You can sign in and verify an account before creating an app organization;
-an organization is required only to register the verified account. When sign-in succeeds, the app
-displays the verified caller identity and checks the account ID and target role entered in the form.
-For cross-account access, the source role must be allowed to call `sts:AssumeRole` on each target
-role, and each target role's trust policy must allow the source role. The target role also needs
-the read-only service permissions required for the APIs the app calls. This is a local-development
-setup. Never paste access keys into the API or commit credentials to the project.
+To register an account, first create an organization and copy its returned `id`, then send:
 
-With an AWS account already registered, call:
-
-```http
-POST /api/v1/accounts/{accountId}/connection-test
+```sh
+curl -X POST http://127.0.0.1:8080/api/v1/organizations/<organization-id>/accounts \
+  -H 'Content-Type: application/json' \
+  -d '{"provider":"AWS","providerAccountId":"123456789012","name":"Production","roleArn":"arn:aws:iam::123456789012:role/CloudMonitoringReadOnly"}'
 ```
 
-For the source account without an override, the check calls STS `GetCallerIdentity`. If an override
-matches the role already active in the source identity, it verifies the current identity; otherwise
-it calls STS `AssumeRole` and verifies the returned assumed-role account. Neither path reads cloud
-resources or persists temporary credentials. AWS region defaults to `us-east-1` and can be
-overridden with `cloud-monitoring.aws.region`. The endpoint is a local development feature; do not
-expose the unauthenticated application to a network.
+Use your own account ID and role ARN in real requests. The API rejects non-AWS providers until
+their verification flow is implemented.
 
-## AWS activity
+### AWS sign-in
 
-The Activity page combines successful and failed `ConsoleLogin` events and selected STS
-login/session events (`AssumeRole`, `AssumeRoleWithSAML`, `AssumeRoleWithWebIdentity`,
-`GetSessionToken`, and `GetFederationToken`) with CloudTrail management events marked as
-write/change operations. Read-only management calls and AWS service-to-service role sessions are
-excluded. The timeline supports All activity, Sign-ins, and Admin changes views, with filters for
-time range, category, account, Region, result, and a search across actor, role, action, resource,
-and source IP.
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/v1/aws/login/start` | Start local AWS CLI sign-in. The request body may be `{}`. |
+| `GET` | `/api/v1/aws/login/status` | Read sign-in status and the verified caller identity. |
 
-Selecting a row displays the identity and role recorded by CloudTrail, source identity when
-available, resource, source IP, client, event ID, request parameters, response, and errors. For
-assumed roles CloudTrail may identify the role session rather than the human user; the interface
-shows the recorded ARN/session rather than guessing. Admin changes are grouped as Identity &
-access, Security & network, or Resources. The Activity API returns at most 500 most recent events.
-Read this feed from `GET /api/v1/activity/events?limit=500`; the former
-`GET /api/v1/activity/logins` path remains available as an alias.
+The sign-in endpoint is available only when the app binds to a loopback address. It starts
+`aws login` on the same computer that runs the app.
 
-STS requests from the app include a `cloud-monitoring` user-agent prefix, and role assumptions use
-a `cloud-monitoring-` role session name so app-generated activity can be distinguished from other
-clients. Routine `GetCallerIdentity` checks are not login events and are excluded. The poller runs
-every 30 seconds; open browser pages check for activity updates every 15 seconds. Sign-ins remain
-visible in Activity and do not trigger important-alert notifications.
+### Activity and alerts
 
-CloudTrail Event History is regional and retains up to 90 days of management events. This is not a
-universal authentication log: it does not record users signing into the Cloud Monitor UI or
-external identity providers that are not integrated. Those sources require application
-authentication/audit logging or a provider-specific integration. The source or target account role
-needs `cloudtrail:LookupEvents`; for automatic discovery of all enabled AWS Regions, it also needs
-`ec2:DescribeRegions`. If region discovery or lookup is denied, the app displays a partial-coverage
-warning. No trail or data-event selector is required for these management events.
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/activity/events?limit=100` | Get recent sign-ins and management changes. `limit` must be 1–500. |
+| `GET` | `/api/v1/activity/logins?limit=100` | Legacy alias for the Activity endpoint. |
+| `GET` | `/api/v1/alerts` | Get active alerts and monitoring warnings. |
+| `GET` | `/api/v1/alerts?includeClosed=true` | Include acknowledged, dismissed, and resolved alerts. |
+| `GET` | `/api/v1/alerts/rules` | Get alert rules for registered AWS accounts. |
+| `PUT` | `/api/v1/alerts/rules/{accountId}` | Replace the selected account’s alert rule settings. |
+| `POST` | `/api/v1/alerts/{alertId}/acknowledge` | Acknowledge an alert. |
+| `POST` | `/api/v1/alerts/{alertId}/dismiss` | Dismiss an alert. |
 
-## Daily AWS cost data (manual refresh)
+Example rule update (the budget is optional; use `null` to remove it):
 
-The app can manually retrieve current-month daily `UnblendedCost` data for an AWS account
-registered in H2:
-
-```http
-POST /api/v1/accounts/{accountId}/costs/refresh
+```json
+{
+  "networkChangesEnabled": true,
+  "resourceDeletionsEnabled": true,
+  "identityChangesEnabled": true,
+  "cpuEnabled": true,
+  "cpuThresholdPercent": 90,
+  "monthlyBudgetAmount": 500
+}
 ```
 
-This makes one Cost Explorer `GetCostAndUsage` request (currently $0.01) using the registered
-account's source credentials or configured target role. Results are saved by account and date,
-so repeated refreshes update the cached days rather than creating duplicate entries. No
-background refresh runs. To read cached data without another AWS request:
+The budget amount is interpreted in the AWS account’s Cost Explorer currency.
 
-```http
-GET /api/v1/accounts/{accountId}/costs/daily?start=2026-11-01&end=2026-11-30
+### Billing and resources
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/v1/accounts/{accountId}/billing/reports` | Generate or reuse today’s UTC daily billing snapshot. |
+| `GET` | `/api/v1/accounts/{accountId}/billing/reports?limit=30` | Read saved reports. `limit` must be 1–365. |
+| `GET` | `/api/v1/accounts/{accountId}/billing/cost-breakdown?start=YYYY-MM-DD&end=YYYY-MM-DD` | Get service/usage-type costs for an inclusive date range. |
+| `GET` | `/api/v1/accounts/{accountId}/billing/cost-breakdown?start=YYYY-MM-DD&end=YYYY-MM-DD&refresh=true` | Bypass the one-hour cost breakdown cache. |
+| `GET` | `/api/v1/accounts/{accountId}/billing/free-tier-usage` | Get reported Free Tier usage. |
+| `GET` | `/api/v1/accounts/{accountId}/billing/free-tier-usage?refresh=true` | Bypass the one-hour Free Tier cache. |
+| `POST` | `/api/v1/accounts/{accountId}/costs/refresh` | Fetch and store current-month daily `UnblendedCost` data. |
+| `GET` | `/api/v1/accounts/{accountId}/costs/daily?start=YYYY-MM-DD&end=YYYY-MM-DD` | Read stored daily costs; `end` is inclusive. |
+| `GET` | `/api/v1/accounts/{accountId}/resources?query=*&refresh=false` | Search Resource Explorer; set `refresh=true` to bypass the 15-minute cache. |
+
+### Health
+
+`GET /actuator/health` returns the Spring Boot health response. It checks application health; it
+does not guarantee that AWS credentials, target roles, or each AWS service permission are valid.
+
+## Configuration
+
+Defaults are in [`application.properties`](src/main/resources/application.properties). Override
+properties at startup with Spring Boot’s standard environment-variable or command-line options.
+
+| Property | Default | What it controls |
+| --- | --- | --- |
+| `server.address` | `127.0.0.1` | Bind address. Keep loopback-only because the app has no user authentication. |
+| `cloud-monitoring.aws.region` | `us-east-1` | Default AWS Region for STS, CloudTrail fallback, and Region discovery. Cost Explorer and Free Tier use `us-east-1`. |
+| `cloud-monitoring.aws.login-profile` | `cloud-monitoring-java-login` | AWS CLI profile passed to `aws login`. |
+| `cloud-monitoring.aws.credentials-profile` | `cloud-monitoring-java-login-sdk` | AWS SDK profile used for AWS credentials. |
+| `cloud-monitoring.aws.default-role-name` | `CloudMonitoringReadOnly` | Target IAM role name used when no role ARN is entered. |
+| `cloud-monitoring.aws.resource-explorer.region` | Defaults to `cloud-monitoring.aws.region` | Region containing the Resource Explorer view used for searches. |
+| `cloud-monitoring.login-activity.poll-interval-ms` | `30000` | Backend CloudTrail polling interval in milliseconds. |
+| `cloud-monitoring.login-activity.initial-delay-ms` | `1000` | Initial delay before the first activity poll. |
+| `cloud-monitoring.alerts.cpu-poll-interval-ms` | `300000` | EC2 CPU alert polling interval in milliseconds. |
+| `cloud-monitoring.alerts.cpu-initial-delay-ms` | `60000` | Initial delay before CPU monitoring starts. |
+| `cloud-monitoring.alerts.cpu-polling-enabled` | `true` | Enable or disable CPU polling. |
+
+## Troubleshooting
+
+### The app does not start or reports missing Spring classes
+
+Run it with `mvn spring-boot:run`, or build and run the packaged application:
+
+```sh
+mvn clean package
+java -jar target/cloud-monitoring-0.1.0-SNAPSHOT.jar
 ```
 
-`end` is inclusive on this read endpoint. Cost Explorer's current-day data may be estimated or
-delayed, and these usage-cost figures are not a generated invoice or final amount due. For a
-different AWS account, the registered target role must trust the source role and grant the
-Cost Explorer permission described below.
+Do not run `java -cp target/classes ...`; that command does not include Maven dependencies.
+Confirm Maven is using JDK 8 with `mvn -version`.
 
-## Billing dashboard and report history
+### AWS sign-in button fails or the profile cannot be resolved
 
-Open `http://127.0.0.1:8080/` for the local billing dashboard. Select a registered account and
-choose **Generate bill** to create a cost report with:
+1. Confirm `aws --version` is AWS CLI 2.32.0 or newer.
+2. Confirm the app is running on the same computer as the AWS CLI and is bound to
+   `127.0.0.1`.
+3. Click **Sign in to AWS and verify** on the Accounts page and complete the browser flow.
+4. Check the `credential_process` configuration for
+   `cloud-monitoring-java-login-sdk` and confirm it points to
+   `cloud-monitoring-java-login`.
+5. If AWS denies the sign-in operation, ask the administrator of the source identity to grant
+   the AWS-managed `SignInLocalDevelopmentAccess` policy.
+6. Check that the signed-in source identity can be verified by STS. The app uses the explicit
+   `cloud-monitoring-java-login-sdk` profile, not whichever unrelated profile happens to be the
+   shell default.
 
-- Current month-to-date `UnblendedCost`.
-- A month-end estimate combining current month-to-date cost with Cost Explorer's forecast
-  for the remaining days of the month.
-- The previous completed month's cost.
-- Previous-month cost through the matching calendar day.
+### “Could not assume the target AWS role”
 
-This is a cost summary, not an invoice. A report's first generation for an AWS account on a UTC
-date is saved in H2; further generations for that same account and date return the saved first
-snapshot without another Cost Explorer call. `GET /api/v1/accounts/{accountId}/billing/reports`
-returns saved history (up to 365 entries). Since H2 is in-memory, report history is cleared when
-the app stops.
+Check all of these:
 
-The first report may make two Cost Explorer requests (`GetCostAndUsage` and `GetCostForecast`),
-currently about $0.02 total. No automatic refresh runs. The read-only AWS role needs
-`ce:GetCostAndUsage` and `ce:GetCostForecast`; the report generation endpoint returns an error
-instead of pretending a missing permission succeeded. Forecasts may be unavailable until AWS has
-enough historical data.
+- The role exists in the target account, and the account ID in its ARN matches the account you
+  entered.
+- The target role’s trust relationship allows the source identity to assume it.
+- The source identity has `sts:AssumeRole` permission for that exact target role.
+- The role session is not blocked by an organization SCP, permissions boundary, or other
+  explicit deny.
+- The role has the read permissions needed for the feature you are opening.
 
-## Detailed service costs and Free Tier usage
+The source permission alone is not enough; the target role must also trust the source.
 
-The Billing page has a **Service costs and Free Tier usage** section. Load either dataset
-explicitly after selecting an account; changing the date range or using the filters does not
-automatically call AWS. Service costs are grouped by AWS service and usage type for the inclusive
-date range, then aggregated across daily results. The table shows `UnblendedCost`, including
-negative credits or adjustments and zero-valued groups returned by Cost Explorer. It does not
-list deployed resources, and a missing cost row is not evidence that a service is free.
+### Activity is empty or has a coverage warning
 
-The Free Tier table is a separate AWS API result showing reported offers, actual month-to-date
-usage, forecast usage, and each offer's limit. It is not a complete list of all services that
-might be free. These offers must not be interpreted as a replacement for the billed-cost table.
+- Confirm the account is registered and the target role is usable.
+- Confirm `cloudtrail:LookupEvents` permission.
+- For all enabled Regions, grant `ec2:DescribeRegions`. Without it, the app only checks the
+  configured default Region and reports partial coverage.
+- CloudTrail Event History covers management events for up to 90 days. It does not include every
+  possible authentication source or all data events.
+- New activity may take a short time to appear because the backend polls periodically.
 
-The API endpoints are:
+### Billing data is missing or looks out of date
 
-```http
-GET /api/v1/accounts/{accountId}/billing/cost-breakdown?start=2026-11-01&end=2026-11-30
-GET /api/v1/accounts/{accountId}/billing/free-tier-usage
-```
+- Confirm the role has `ce:GetCostAndUsage`; reports also require `ce:GetCostForecast`.
+- Cost Explorer data can be delayed by 24 hours or more; current month values may be estimated.
+- AWS may not have enough historical data to calculate a forecast yet. In that case the report
+  still includes available actuals and marks the forecast unavailable.
+- The first report for an account on a UTC date is reused for the rest of that date. It does not
+  automatically refresh when you click Generate again.
+- Service-cost and Free Tier data are cached for one hour unless you choose the bypass option.
+- Check the monitoring page’s error message and verify the relevant service is available for the
+  target account.
 
-The application caches each account/date-range result for one hour in memory. Select **Bypass
-1-hour cache** to force another AWS request; Cost Explorer requests may incur charges (grouped
-results can require multiple pages). Filtering already-loaded results is local and does not make
-another AWS request. Restarting the app clears this cache. Cost Explorer data can be delayed by
-24 hours or more, and current-period data may be estimated; the API exposes retrieval time and
-AWS's estimated flag.
+### Resource Explorer returns no results or access denied
 
-The target role needs `ce:GetCostAndUsage` for service costs and
-`freetier:GetFreeTierUsage` for Free Tier data, in addition to the permissions required for the
-existing report endpoints. A missing permission is returned as an API error; the UI does not
-silently replace it with an empty result.
+- Grant `resource-explorer-2:Search` to the role.
+- Enable Resource Explorer in the target account and configure a default view in the selected
+  search Region.
+- For cross-Region results, configure an aggregator index and enable indexing in the Regions
+  you want to include.
+- Confirm the query is valid Resource Explorer query syntax. The default is `*`.
 
-## AWS resource inventory
+### CPU alerts are missing
 
-Open `http://127.0.0.1:8080/resources.html`, select a registered AWS account, and search its
-AWS Resource Explorer view. The default query `*` returns indexed resources; Resource Explorer
-query syntax (for example `service:ec2`) can narrow the AWS search. Service, type, Region, and text
-filters then apply locally without another AWS request. Results are cached in memory for 15 minutes;
-select **Bypass 15-minute cache** to refresh.
+- Confirm CPU alerts are enabled for that account and the threshold is configured as intended.
+- The monitor checks running EC2 instances only and requires `ec2:DescribeInstances`,
+  `ec2:DescribeRegions`, and `cloudwatch:GetMetricData`.
+- It needs two recent five-minute metric points at or above the threshold. A single spike,
+  recently launched instance, missing metric, or disabled monitoring permission will not raise
+  the alert.
+- Look for warnings at the top of the Alerts page.
 
-The endpoint is:
+### My AWS account is not listed
 
-```http
-GET /api/v1/accounts/{accountId}/resources?query=*&refresh=false
-```
+Create a local organization first, sign in/verify the AWS account, then register it. The local
+organization is only an app grouping. Use the `id` returned by `GET /api/v1/accounts` when
+calling endpoints that take `{accountId}`.
 
-The app calls `Search` in `cloud-monitoring.aws.resource-explorer.region`; by default this uses
-`cloud-monitoring.aws.region` (currently `us-east-1`). The selected account needs a default
-Resource Explorer view in that Region and the role used by the app needs
-`resource-explorer-2:Search` access to that view. The app does not create indexes, views, or a
-service-linked role. Configure Resource Explorer from the AWS console. For cross-Region results,
-configure an aggregator index in the search Region and enable Resource Explorer indexing in each
-Region whose resources should be included.
+## Build and tests
 
-This is an inventory of resources visible to the selected view, not a live health check or a
-guaranteed complete list of every resource. Results depend on index coverage and view filters;
-Resource Explorer returns at most 1,000 matches per query. `Last reported to index` is when
-Resource Explorer last refreshed its record, not a resource health timestamp.
-
-## Important alerts
-
-Open `http://127.0.0.1:8080/alerts.html` to view and configure in-app alerts for each linked AWS
-account. The defaults enable successful network/security changes, resource deletions, sensitive IAM
-changes, and sustained EC2 CPU usage at 90%. Routine sign-ins are deliberately excluded. Resource
-deletions and changes that can disable CloudTrail or alter critical resources are marked critical.
-Alerts can be acknowledged or dismissed; they are not sent by email or SMS.
-Enable any combination of built-in rules for the selected AWS account. Saving replaces that account's
-current rule settings; it does not create custom rules or Activity filters.
-
-The CPU monitor checks running EC2 instances across enabled Regions every five minutes and raises an
-alert only when each of the latest two five-minute CPU averages meets the configured threshold. This
-works with EC2's default five-minute metric publishing interval; detailed monitoring is not required.
-It needs `ec2:DescribeRegions`, `ec2:DescribeInstances`, and `cloudwatch:GetMetricData`. Missing
-permissions are shown as monitoring warnings in the Alerts page.
-
-A monthly budget is optional. When configured, it is checked against the actual and forecast values
-in the existing daily billing report, including when that day's saved report is reused. It makes no
-additional Cost Explorer calls; generate the report to refresh the budget evaluation. Actual spend
-at or above budget is critical, while a forecast reaching budget is high severity.
-
-Alert rules and alert history are currently kept in memory and reset when the app restarts. The
-Alerts API is:
-
-```http
-GET  /api/v1/alerts
-GET  /api/v1/alerts?includeClosed=true
-GET  /api/v1/alerts/rules
-PUT  /api/v1/alerts/rules/{accountId}
-POST /api/v1/alerts/{alertId}/acknowledge
-POST /api/v1/alerts/{alertId}/dismiss
-```
-
-Run the test suite with:
+Run the unit and application tests:
 
 ```sh
 mvn test
 ```
 
+Build the executable Spring Boot JAR:
+
+```sh
+mvn clean package
+```
+
+No AWS account is required to run the test suite. Live AWS features require valid credentials,
+permissions, and service setup.
+
 ## Architecture
 
-The application will grow around provider-neutral domain concepts and explicit integration
-boundaries, so cloud-specific code does not leak into dashboard or business logic:
+```mermaid
+flowchart LR
+    Browser[Local browser UI] -->|HTTP / JSON| App[Spring Boot application]
+    App -->|Organizations and account metadata| H2[(In-memory H2)]
+    App -->|AWS SDK using local profile| Source[AWS source identity]
+    Source -->|Same-account read calls| AWS[AWS APIs]
+    Source -->|STS AssumeRole| Target[Target-account read-only role]
+    Target --> AWS
+    AWS -->|CloudTrail, Cost Explorer, Resource Explorer, EC2, CloudWatch| App
+```
 
-- **API**: HTTP endpoints and request/response mapping.
-- **Application**: use cases coordinating reads and writes.
-- **Domain**: cloud accounts, activity events, costs, and alerts independent of any vendor.
-- **Infrastructure**: persistence and provider adapters (AWS, OCI, and others).
+The browser pages are static HTML, CSS, and JavaScript served by Spring Boot. REST controllers
+validate requests and delegate to service classes. AWS access is isolated behind the account-role
+service, while billing, activity, inventory, and alert services implement their respective
+features. JPA repositories store account and billing records in the local H2 database; the
+database is configured in memory for this development version.
 
-Keep integrations read-only by default and isolate each provider behind an adapter. Avoid
-persisting long-lived cloud credentials; prefer provider-supported delegated, least-privilege
-access when account connections are introduced.
+### Main source folders
 
-## Incremental delivery
+| Path | Responsibility |
+| --- | --- |
+| `src/main/java/com/cloudmonitoring/account/` | AWS sign-in, account registration, identity verification, and role assumption. |
+| `src/main/java/com/cloudmonitoring/organization/` | Local organization labels. |
+| `src/main/java/com/cloudmonitoring/activity/` | CloudTrail polling, event parsing, and activity API. |
+| `src/main/java/com/cloudmonitoring/billing/` | Cost Explorer queries, daily costs, reports, and Free Tier usage. |
+| `src/main/java/com/cloudmonitoring/alerts/` | Alert rules, event-based alerts, CPU monitoring, and alert API. |
+| `src/main/java/com/cloudmonitoring/inventory/` | Resource Explorer search and inventory API. |
+| `src/main/resources/static/` | Browser pages and front-end JavaScript/CSS. |
+| `src/test/java/` | Unit and application tests. |
 
-1. **Foundation**: Java 8/Spring Boot application and health check.
-2. **Account registry (current)**: create app-only organization groupings and validate AWS account
-   identity before registration; other providers need their own verification flow.
-3. **AWS access and billing (current)**: verify the source profile, assume each configured
-   read-only target role, and manually refresh cost data for that account.
-4. **Activity**: ingest administrative/login events across the registered AWS accounts.
-5. **Important alerts**: surface high-impact administrative, CPU, and budget conditions with
-   per-account rules.
-6. **AWS resource inventory**: discover indexed resources read-only through Resource Explorer.
+## Project status
 
-Each slice should have focused tests and be independently debuggable before the next is added.
+This project is being built incrementally. The current version provides a local AWS account
+registry, AWS CLI sign-in, read-only AWS monitoring pages, and a set of REST APIs. Durable
+production storage, application authentication/authorization, external alert delivery, automatic
+AWS Organizations discovery, and OCI integration are not implemented yet.
