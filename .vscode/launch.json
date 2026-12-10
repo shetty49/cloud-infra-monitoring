@@ -1,0 +1,15 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "java",
+            "name": "Cloud Monitoring",
+            "request": "launch",
+            "mainClass": "com.cloudmonitoring.CloudMonitoringApplication",
+            "projectName": "cloud-monitoring",
+            "env": {
+                "AWS_PROFILE": "cloud-monitoring-java-login-sdk"
+            }
+        }
+    ]
+}

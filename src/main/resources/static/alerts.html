@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>Alerts | Cloud Monitor</title>
+    <link rel="stylesheet" href="/app.css?v=inventory-1">
+    <script src="/alerts.js?v=alerts-4" defer></script>
+    <script src="/alerts-notifications.js?v=alerts-2" defer></script>
+</head>
+<body>
+<div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="/" aria-label="Cloud Monitor home">
+            <span class="brand-mark" aria-hidden="true">C</span>
+            <span>Cloud Monitor</span>
+        </a>
+        <nav class="navigation">
+            <a class="nav-link" href="/">
+                <span class="nav-icon" aria-hidden="true">$</span>
+                Billing
+            </a>
+            <a class="nav-link" href="/accounts.html">
+                <span class="nav-icon" aria-hidden="true">▤</span>
+                Accounts
+            </a>
+            <a class="nav-link" href="/resources.html">
+                <span class="nav-icon" aria-hidden="true">▦</span>
+                Resources
+            </a>
+            <a class="nav-link" href="/activity.html">
+                <span class="nav-icon" aria-hidden="true">⌁</span>
+                Activity
+            </a>
+            <a class="nav-link active" href="/alerts.html" aria-current="page">
+                <span class="nav-icon" aria-hidden="true">!</span>
+                Alerts
+                <span id="alert-badge" class="activity-badge" hidden></span>
+            </a>
+        </nav>
+        <div class="sidebar-note">
+            <span class="status-dot" aria-hidden="true"></span>
+            <div>
+                <strong>Local workspace</strong>
+                <p>Data is stored in temporary H2.</p>
+            </div>
+        </div>
+        <div class="sidebar-footer">Cloud monitoring, one step at a time.</div>
+    </aside>
+
+    <main class="main-content">
+        <header class="page-header">
+            <div>
+                <p class="eyebrow">IMPORTANT CHANGES ONLY</p>
+                <h1>Alerts</h1>
+                <p class="page-description">Review high-impact events and choose which conditions matter to you.</p>
+            </div>
+            <div class="header-status">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="alerts-status">Loading alerts</span>
+            </div>
+        </header>
+
+        <p id="alerts-message" class="page-message" role="status" aria-live="polite">
+            Loading linked AWS accounts and alert rules…
+        </p>
+        <ul id="alerts-warnings" class="alert-warning-list" hidden></ul>
+
+        <div class="alerts-layout">
+            <section class="alerts-panel" aria-labelledby="rules-heading">
+                <h2 id="rules-heading">What should be important?</h2>
+                <p class="alerts-panel-description">
+                    These built-in alert rules apply to the selected AWS account; they are not Activity filters.
+                    Enable any combination. Saving replaces that account’s current settings; custom rules are not
+                    supported yet. Normal sign-ins stay in Activity and do not create alerts.
+                </p>
+                <form id="alert-rules-form">
+                    <label class="alert-setting-field" for="rules-account">
+                        AWS account
+                        <select id="rules-account" required>
+                            <option value="">Loading accounts…</option>
+                        </select>
+                    </label>
+                    <div class="alert-settings">
+                        <label class="alert-setting">
+                            <input id="network-enabled" type="checkbox">
+                            <span>
+                                <strong>Network and security changes</strong>
+                                <small>Changes to firewalls, routes, or security controls.</small>
+                            </span>
+                        </label>
+                        <label class="alert-setting">
+                            <input id="deletions-enabled" type="checkbox">
+                            <span>
+                                <strong>Resource deletions</strong>
+                                <small>Destructive actions that could interrupt a service or remove data.</small>
+                            </span>
+                        </label>
+                        <label class="alert-setting">
+                            <input id="identity-enabled" type="checkbox">
+                            <span>
+                                <strong>Identity and access changes</strong>
+                                <small>Changes to users, credentials, permissions, or role trust.</small>
+                            </span>
+                        </label>
+                        <label class="alert-setting">
+                            <input id="cpu-enabled" type="checkbox">
+                            <span>
+                                <strong>Sustained high EC2 CPU</strong>
+                                <small>Only alert after ten minutes above your threshold.</small>
+                            </span>
+                        </label>
+                        <div id="cpu-threshold-setting" class="alert-dependent" hidden>
+                            <label class="alert-setting-field" for="cpu-threshold">
+                                CPU threshold (% for 10 minutes)
+                                <input id="cpu-threshold" type="number" min="1" max="100" step="1" required>
+                                <small>Two consecutive five-minute averages must exceed this value.</small>
+                            </label>
+                        </div>
+                        <label class="alert-setting-field" for="monthly-budget">
+                            Monthly budget (leave blank to disable)
+                            <input id="monthly-budget" type="number" min="0.01" step="0.01"
+                                   inputmode="decimal" placeholder="e.g. 500">
+                            <small>Checked when you generate or reuse a daily billing report.</small>
+                        </label>
+                    </div>
+                    <div class="alerts-actions">
+                        <button class="primary-button" type="submit">Save alert rules</button>
+                    </div>
+                </form>
+            </section>
+
+            <section class="alerts-panel" aria-labelledby="alert-list-heading">
+                <div class="alerts-toolbar">
+                    <div>
+                        <h2 id="alert-list-heading">Alert history</h2>
+                        <p id="alert-count" class="alerts-panel-description alert-count">
+                            No alerts
+                        </p>
+                    </div>
+                    <label class="visually-hidden" for="alert-status-filter">Filter alerts</label>
+                    <select id="alert-status-filter">
+                        <option value="active">Active</option>
+                        <option value="all">All history</option>
+                    </select>
+                </div>
+                <div id="alert-list" class="alert-list" aria-live="polite">
+                    <p class="alert-empty">Loading alerts…</p>
+                </div>
+            </section>
+        </div>
+
+        <aside class="info-banner">
+            <span class="info-icon" aria-hidden="true">i</span>
+            <p>
+                Alerts are generated from recent CloudTrail changes, the existing billing report, and EC2
+                CloudWatch metrics. CPU rules check for two consecutive five-minute averages. No email or SMS
+                notifications are sent. Alert data and settings are currently in memory and reset when the app
+                restarts.
+            </p>
+        </aside>
+    </main>
+</div>
+</body>
+</html>

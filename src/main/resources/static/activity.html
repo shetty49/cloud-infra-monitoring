@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>Activity | Cloud Monitor</title>
+    <link rel="stylesheet" href="/app.css?v=inventory-1">
+    <script src="/activity.js?v=activity-filters-2" defer></script>
+    <script src="/alerts-notifications.js?v=alerts-2" defer></script>
+</head>
+<body>
+<div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="/" aria-label="Cloud Monitor home">
+            <span class="brand-mark" aria-hidden="true">C</span>
+            <span>Cloud Monitor</span>
+        </a>
+        <nav class="navigation">
+            <a class="nav-link" href="/">
+                <span class="nav-icon" aria-hidden="true">$</span>
+                Billing
+            </a>
+            <a class="nav-link" href="/accounts.html">
+                <span class="nav-icon" aria-hidden="true">▤</span>
+                Accounts
+            </a>
+            <a class="nav-link" href="/resources.html">
+                <span class="nav-icon" aria-hidden="true">▦</span>
+                Resources
+            </a>
+            <a class="nav-link active" href="/activity.html" aria-current="page">
+                <span class="nav-icon" aria-hidden="true">⌁</span>
+                Activity
+            </a>
+            <a class="nav-link" href="/alerts.html">
+                <span class="nav-icon" aria-hidden="true">!</span>
+                Alerts
+                <span id="alert-badge" class="activity-badge" hidden></span>
+            </a>
+        </nav>
+        <div class="sidebar-note">
+            <span class="status-dot" aria-hidden="true"></span>
+            <div>
+                <strong>Local workspace</strong>
+                <p>Data is stored in temporary H2.</p>
+            </div>
+        </div>
+        <div class="sidebar-footer">Cloud monitoring, one step at a time.</div>
+    </aside>
+
+    <main class="main-content">
+        <header class="page-header">
+            <div>
+                <p class="eyebrow">ACCOUNT MONITORING</p>
+                <h1>Activity</h1>
+                <p class="page-description">Review sign-ins and important changes across linked AWS accounts.</p>
+            </div>
+            <div class="header-status">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="activity-status">Waiting for CloudTrail</span>
+            </div>
+        </header>
+
+        <p id="activity-message" class="page-message" role="status" aria-live="polite">
+            Loading CloudTrail activity…
+        </p>
+
+        <section class="report-panel" aria-labelledby="activity-heading">
+            <div class="panel-heading">
+                <div>
+                    <h2 id="activity-heading">Activity history</h2>
+                    <p>One timeline. Select a row to inspect the details AWS recorded.</p>
+                </div>
+                <button id="refresh-activity" class="secondary-button" type="button">Refresh list</button>
+            </div>
+            <div class="activity-toolbar">
+                <div class="activity-tabs" role="group" aria-label="Activity type">
+                    <button class="activity-tab active" type="button" data-activity-view="all"
+                            aria-pressed="true">All activity</button>
+                    <button class="activity-tab" type="button" data-activity-view="sign-ins"
+                            aria-pressed="false">Sign-ins</button>
+                    <button class="activity-tab" type="button" data-activity-view="admin"
+                            aria-pressed="false">Admin changes</button>
+                </div>
+                <div class="activity-primary-filters" aria-label="Filter activity">
+                    <label class="activity-search">
+                        <span class="visually-hidden">Search activity</span>
+                        <input id="activity-search" type="search"
+                               placeholder="Search activity" aria-label="Search activity">
+                    </label>
+                    <label class="activity-time-filter">
+                        <span class="visually-hidden">Time range</span>
+                        <select id="activity-time-filter" aria-label="Time range">
+                            <option value="1">Last 24 hours</option>
+                            <option value="7">Last 7 days</option>
+                            <option value="30" selected>Last 30 days</option>
+                            <option value="90">Last 90 days</option>
+                        </select>
+                    </label>
+                    <details id="activity-advanced-filters" class="activity-advanced-filters">
+                        <summary>
+                            More filters
+                            <span id="activity-filter-count" class="activity-filter-count" hidden></span>
+                        </summary>
+                        <div class="activity-secondary-filters">
+                            <label id="activity-category-field" class="activity-filter-field">
+                                <span>Category</span>
+                                <select id="activity-category-filter">
+                                    <option value="">All categories</option>
+                                </select>
+                            </label>
+                            <label id="activity-account-field" class="activity-filter-field">
+                                <span>Account</span>
+                                <select id="activity-account-filter">
+                                    <option value="">All accounts</option>
+                                </select>
+                            </label>
+                            <label id="activity-region-field" class="activity-filter-field">
+                                <span>Region</span>
+                                <select id="activity-region-filter">
+                                    <option value="">All Regions</option>
+                                </select>
+                            </label>
+                            <label id="activity-result-field" class="activity-filter-field">
+                                <span>Result</span>
+                                <select id="activity-result-filter">
+                                    <option value="">Any result</option>
+                                    <option value="SUCCESS">Success</option>
+                                    <option value="FAILURE">Failure</option>
+                                    <option value="UNKNOWN">Unknown</option>
+                                </select>
+                            </label>
+                        </div>
+                    </details>
+                </div>
+                <p id="activity-count" class="activity-count" aria-live="polite"></p>
+            </div>
+            <div class="table-wrap">
+                <table class="activity-table">
+                    <thead>
+                    <tr>
+                        <th scope="col">Time</th>
+                        <th scope="col">Account</th>
+                        <th scope="col">Category / action</th>
+                        <th scope="col">Actor</th>
+                        <th scope="col">Resource</th>
+                        <th scope="col">Result</th>
+                        <th scope="col">Region</th>
+                        <th scope="col">Source IP / endpoint</th>
+                    </tr>
+                    </thead>
+                    <tbody id="activity-body">
+                    <tr>
+                        <td colspan="8" class="empty-cell">Waiting for CloudTrail events…</td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+            <section id="activity-details" class="activity-details" aria-labelledby="activity-details-title" hidden>
+                <div class="activity-details-heading">
+                    <div>
+                        <p class="eyebrow">EVENT DETAILS</p>
+                        <h3 id="activity-details-title">Select an activity</h3>
+                    </div>
+                    <button id="close-activity-details" class="secondary-button" type="button">Close</button>
+                </div>
+                <dl class="activity-detail-grid">
+                    <div><dt>Actor</dt><dd id="detail-actor"></dd></div>
+                    <div><dt>AWS identity ARN</dt><dd id="detail-identity"></dd></div>
+                    <div><dt>Role used</dt><dd id="detail-role"></dd></div>
+                    <div><dt>Source identity</dt><dd id="detail-source-identity"></dd></div>
+                    <div><dt>Account / Region</dt><dd id="detail-account-region"></dd></div>
+                    <div><dt>Source IP / endpoint</dt><dd id="detail-source-ip"></dd></div>
+                    <div><dt>Client / origin</dt><dd id="detail-origin"></dd></div>
+                    <div><dt>AWS service / event</dt><dd id="detail-event"></dd></div>
+                    <div><dt>Resource</dt><dd id="detail-resource"></dd></div>
+                    <div><dt>Event ID</dt><dd id="detail-event-id"></dd></div>
+                </dl>
+                <div class="activity-json-grid">
+                    <div>
+                        <h4>Request parameters</h4>
+                        <pre id="detail-request"></pre>
+                    </div>
+                    <div>
+                        <h4>Response / error</h4>
+                        <pre id="detail-response"></pre>
+                    </div>
+                </div>
+            </section>
+        </section>
+
+        <aside class="info-banner">
+            <span class="info-icon" aria-hidden="true">i</span>
+            <p>
+                Sign-ins and write/change management events are combined in this timeline. AWS service-to-service
+                activity and read-only API calls are excluded from admin changes. Select a row for the identity,
+                role, resource, request, and response AWS recorded; when a shared role hides the human identity,
+                CloudTrail may only identify the role/session. Event History covers up to 90 days per Region and
+                does not include Cloud Monitor UI sign-ins or external identity providers. Full enabled-Region
+                coverage requires `ec2:DescribeRegions` and `cloudtrail:LookupEvents`.
+            </p>
+        </aside>
+
+        <footer class="page-footer">
+            <span id="activity-updated">No CloudTrail check completed yet</span>
+            <span>Sign-in notifications appear while this app is open. Up to 500 recent events are loaded.</span>
+        </footer>
+    </main>
+</div>
+</body>
+</html>

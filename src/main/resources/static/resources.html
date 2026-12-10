@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>Resources | Cloud Monitor</title>
+    <link rel="stylesheet" href="/app.css?v=inventory-1">
+    <script src="/resources.js?v=inventory-1" defer></script>
+    <script src="/alerts-notifications.js?v=alerts-2" defer></script>
+</head>
+<body>
+<div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="/" aria-label="Cloud Monitor home">
+            <span class="brand-mark" aria-hidden="true">C</span>
+            <span>Cloud Monitor</span>
+        </a>
+        <nav class="navigation">
+            <a class="nav-link" href="/">
+                <span class="nav-icon" aria-hidden="true">$</span>
+                Billing
+            </a>
+            <a class="nav-link" href="/accounts.html">
+                <span class="nav-icon" aria-hidden="true">▤</span>
+                Accounts
+            </a>
+            <a class="nav-link active" href="/resources.html" aria-current="page">
+                <span class="nav-icon" aria-hidden="true">▦</span>
+                Resources
+            </a>
+            <a class="nav-link" href="/activity.html">
+                <span class="nav-icon" aria-hidden="true">⌁</span>
+                Activity
+            </a>
+            <a class="nav-link" href="/alerts.html">
+                <span class="nav-icon" aria-hidden="true">!</span>
+                Alerts
+                <span id="alert-badge" class="activity-badge" hidden></span>
+            </a>
+        </nav>
+        <div class="sidebar-note">
+            <span class="status-dot" aria-hidden="true"></span>
+            <div>
+                <strong>Local workspace</strong>
+                <p>Data is stored in temporary H2.</p>
+            </div>
+        </div>
+        <div class="sidebar-footer">Cloud monitoring, one step at a time.</div>
+    </aside>
+
+    <main class="main-content">
+        <header class="page-header">
+            <div>
+                <p class="eyebrow">AWS RESOURCE INVENTORY</p>
+                <h1>Resources</h1>
+                <p class="page-description">Search indexed resources across the selected AWS account.</p>
+            </div>
+            <div class="header-status">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="resource-search-region">Resource Explorer</span>
+            </div>
+        </header>
+
+        <p id="resource-message" class="page-message" role="status" aria-live="polite">
+            Choose an AWS account and search Resource Explorer.
+        </p>
+
+        <section class="report-panel" aria-labelledby="resource-search-heading">
+            <div class="panel-heading">
+                <div>
+                    <h2 id="resource-search-heading">Search indexed resources</h2>
+                    <p>Use AWS Resource Explorer query syntax, then refine the returned results locally.</p>
+                </div>
+                <button id="refresh-resources" class="secondary-button" type="button" disabled>
+                    Search resources
+                </button>
+            </div>
+            <div class="resource-search-controls">
+                <label class="resource-account-select">
+                    <span>AWS account</span>
+                    <select id="resource-account">
+                        <option value="">Loading accounts…</option>
+                    </select>
+                </label>
+                <label class="resource-query">
+                    <span>Resource Explorer query</span>
+                    <input id="resource-query" type="search" value="*"
+                           maxlength="1280" placeholder="* or service:ec2">
+                </label>
+                <label class="resource-refresh-toggle">
+                    <input id="resource-force-refresh" type="checkbox">
+                    Bypass 15-minute cache
+                </label>
+            </div>
+            <div class="resource-result-summary">
+                <span id="resource-count">No inventory loaded</span>
+                <span id="resource-updated"></span>
+            </div>
+            <div class="activity-toolbar resource-filter-toolbar">
+                <div class="activity-primary-filters" aria-label="Filter inventory results">
+                    <label class="activity-search">
+                        <span class="visually-hidden">Search resource details</span>
+                        <input id="resource-local-search" type="search" placeholder="Filter name, ARN, or type"
+                               disabled>
+                    </label>
+                    <label class="activity-time-filter">
+                        <span class="visually-hidden">Filter by service</span>
+                        <select id="resource-service-filter" aria-label="Filter by service" disabled>
+                            <option value="">All services</option>
+                        </select>
+                    </label>
+                    <label class="activity-time-filter">
+                        <span class="visually-hidden">Filter by Region</span>
+                        <select id="resource-region-filter" aria-label="Filter by Region" disabled>
+                            <option value="">All Regions</option>
+                        </select>
+                    </label>
+                    <label class="activity-time-filter">
+                        <span class="visually-hidden">Filter by resource type</span>
+                        <select id="resource-type-filter" aria-label="Filter by resource type" disabled>
+                            <option value="">All resource types</option>
+                        </select>
+                    </label>
+                </div>
+                <p id="resource-filter-count" class="activity-count">Load resources to enable filters.</p>
+            </div>
+            <div class="table-wrap">
+                <table class="resource-table">
+                    <thead>
+                    <tr>
+                        <th scope="col">Service / type</th>
+                        <th scope="col">Region</th>
+                        <th scope="col">Resource ARN</th>
+                        <th scope="col">Last reported to index</th>
+                    </tr>
+                    </thead>
+                    <tbody id="resource-body">
+                    <tr><td colspan="4" class="empty-cell">Search Resource Explorer to load inventory.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <aside class="info-banner">
+            <span class="info-icon" aria-hidden="true">i</span>
+            <p>
+                This is an inventory of resources visible in the account's Resource Explorer view, not a
+                live health check or a complete guarantee of every AWS resource. Coverage depends on which
+                Regions have indexes and the view's filters. Cross-Region search requires an aggregator
+                index in the configured search Region. Resource Explorer can return at most 1,000 matches
+                for a query; narrow the query to see specific groups when there are more.
+            </p>
+        </aside>
+    </main>
+</div>
+</body>
+</html>

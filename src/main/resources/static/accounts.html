@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>Accounts | Cloud Monitor</title>
+    <link rel="stylesheet" href="/app.css?v=inventory-1">
+    <script src="/accounts.js?v=20261210-2" defer></script>
+    <script src="/alerts-notifications.js?v=alerts-2" defer></script>
+</head>
+<body>
+<div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="/" aria-label="Cloud Monitor home">
+            <span class="brand-mark" aria-hidden="true">C</span>
+            <span>Cloud Monitor</span>
+        </a>
+        <nav class="navigation">
+            <a class="nav-link" href="/">
+                <span class="nav-icon" aria-hidden="true">$</span>
+                Billing
+            </a>
+            <a class="nav-link active" href="/accounts.html" aria-current="page">
+                <span class="nav-icon" aria-hidden="true">▤</span>
+                Accounts
+            </a>
+            <a class="nav-link" href="/resources.html">
+                <span class="nav-icon" aria-hidden="true">▦</span>
+                Resources
+            </a>
+            <a class="nav-link" href="/activity.html">
+                <span class="nav-icon" aria-hidden="true">⌁</span>
+                Activity
+            </a>
+            <a class="nav-link" href="/alerts.html">
+                <span class="nav-icon" aria-hidden="true">!</span>
+                Alerts
+                <span id="alert-badge" class="activity-badge" hidden></span>
+            </a>
+        </nav>
+        <div class="sidebar-note">
+            <span class="status-dot" aria-hidden="true"></span>
+            <div>
+                <strong>Local workspace</strong>
+                <p>Data is stored in temporary H2.</p>
+            </div>
+        </div>
+        <div class="sidebar-footer">Cloud monitoring, one step at a time.</div>
+    </aside>
+
+    <main class="main-content">
+        <header class="page-header">
+            <div>
+                <p class="eyebrow">CLOUD INVENTORY</p>
+                <h1>Accounts</h1>
+                <p class="page-description">Register cloud accounts under an organization and see them all in one place.</p>
+            </div>
+            <div class="header-status">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="account-count">Loading accounts…</span>
+            </div>
+        </header>
+
+        <p id="accounts-message" class="page-message" role="status" aria-live="polite">
+            Loading organizations and accounts…
+        </p>
+
+        <div class="account-panels">
+            <section class="account-panel" aria-labelledby="organization-heading">
+                <div class="account-panel-heading">
+                    <span class="step-number">1</span>
+                    <div>
+                        <h2 id="organization-heading">Create an organization</h2>
+                        <p>Use a team or company name to group its cloud accounts.</p>
+                    </div>
+                </div>
+                <form id="organization-form" class="form-stack">
+                    <label class="form-field" for="organization-name">
+                        Organization name
+                        <input id="organization-name" name="name" type="text" maxlength="120"
+                               placeholder="Engineering" required>
+                    </label>
+                    <button id="create-organization-button" class="secondary-button" type="submit">
+                        Create organization
+                    </button>
+                </form>
+            </section>
+
+            <section class="account-panel" aria-labelledby="link-account-heading">
+                <div class="account-panel-heading">
+                    <span class="step-number">2</span>
+                    <div>
+                        <h2 id="link-account-heading">Register a cloud account</h2>
+                        <p>Choose its organization, provider, and display details.</p>
+                    </div>
+                </div>
+                <form id="account-form" class="form-stack">
+                    <label class="form-field" for="organization-select">
+                        Organization
+                        <select id="organization-select" name="organizationId" required>
+                            <option value="">Create an organization first</option>
+                        </select>
+                    </label>
+                    <div class="form-row">
+                        <label class="form-field" for="provider-select">
+                            Cloud provider
+                            <select id="provider-select" name="provider" required>
+                                <option value="AWS">AWS</option>
+                                <option value="OCI" disabled>OCI — verification coming later</option>
+                            </select>
+                        </label>
+                        <label class="form-field" for="account-name">
+                            Display name
+                            <input id="account-name" name="name" type="text" maxlength="120"
+                                   placeholder="Production" required>
+                        </label>
+                    </div>
+                    <label class="form-field" for="provider-account-id">
+                        <span id="provider-id-label">AWS account ID</span>
+                        <input id="provider-account-id" name="providerAccountId" type="text" maxlength="128"
+                               placeholder="123456789012" inputmode="numeric" pattern="[0-9]{12}" required>
+                    </label>
+                    <label class="form-field" for="account-role-arn">
+                        Role ARN override (optional)
+                        <input id="account-role-arn" name="roleArn" type="text" maxlength="2048"
+                               placeholder="arn:aws:iam::123456789012:role/CustomReadOnly">
+                    </label>
+                    <p class="field-description">
+                        Leave blank to use the configured default role name, <code>CloudMonitoringReadOnly</code>.
+                        For a different role name or path, enter its full ARN. The app can start AWS sign-in in
+                        your browser before an organization is selected; an organization is only required to
+                        register the verified account. It never asks for your AWS password, MFA code, or access keys.
+                    </p>
+                    <div class="account-verification">
+                        <button id="aws-login-button" class="secondary-button" type="button" disabled>
+                            Sign in to AWS and verify
+                        </button>
+                        <span id="aws-login-message" class="verification-message" role="status" aria-live="polite"></span>
+                    </div>
+                    <div class="account-verification">
+                        <button id="verify-account-button" class="secondary-button" type="button" disabled>
+                            Verify AWS access
+                        </button>
+                        <span id="verification-message" class="verification-message" role="status" aria-live="polite"></span>
+                    </div>
+                    <button id="add-account-button" class="primary-button" type="submit" disabled>
+                        Register account
+                    </button>
+                </form>
+            </section>
+        </div>
+
+        <section class="report-panel accounts-list-panel" aria-labelledby="linked-accounts-heading">
+            <div class="panel-heading">
+                <div>
+                    <h2 id="linked-accounts-heading">All registered accounts</h2>
+                    <p>Accounts across every organization are listed here.</p>
+                </div>
+                <span id="accounts-list-count" class="history-count">0 accounts</span>
+            </div>
+            <div class="table-wrap">
+                <table class="accounts-table">
+                    <thead>
+                    <tr>
+                        <th scope="col">Account</th>
+                        <th scope="col">Provider</th>
+                        <th scope="col">Provider account ID</th>
+                        <th scope="col">Role</th>
+                        <th scope="col">Organization</th>
+                        <th scope="col">Connection</th>
+                    </tr>
+                    </thead>
+                    <tbody id="accounts-body">
+                    <tr>
+                        <td colspan="6" class="empty-cell">Loading registered accounts…</td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <aside class="info-banner">
+            <span class="info-icon" aria-hidden="true">i</span>
+            <p>
+                AWS account IDs are identifiers, not login credentials. The app uses the AWS identity
+                signed in through the configured AWS credentials profile as its source, then assumes the
+                target account role when needed. Each target role must trust this source identity and allow
+                the required read-only actions. OCI verification is not available yet.
+            </p>
+        </aside>
+
+        <footer class="page-footer">
+            <span>Account metadata is stored in temporary H2.</span>
+            <span>Restarting the app clears this local registry.</span>
+        </footer>
+    </main>
+</div>
+</body>
+</html>

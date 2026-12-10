@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>Billing | Cloud Monitor</title>
+    <link rel="stylesheet" href="/app.css?v=inventory-1">
+    <script src="/app.js" defer></script>
+    <script src="/alerts-notifications.js?v=alerts-2" defer></script>
+</head>
+<body>
+<div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="/" aria-label="Cloud Monitor home">
+            <span class="brand-mark" aria-hidden="true">C</span>
+            <span>Cloud Monitor</span>
+        </a>
+        <nav class="navigation">
+            <a class="nav-link active" href="/" aria-current="page">
+                <span class="nav-icon" aria-hidden="true">$</span>
+                Billing
+            </a>
+            <a class="nav-link" href="/accounts.html">
+                <span class="nav-icon" aria-hidden="true">▤</span>
+                Accounts
+            </a>
+            <a class="nav-link" href="/resources.html">
+                <span class="nav-icon" aria-hidden="true">▦</span>
+                Resources
+            </a>
+            <a class="nav-link" href="/activity.html">
+                <span class="nav-icon" aria-hidden="true">⌁</span>
+                Activity
+            </a>
+            <a class="nav-link" href="/alerts.html">
+                <span class="nav-icon" aria-hidden="true">!</span>
+                Alerts
+                <span id="alert-badge" class="activity-badge" hidden></span>
+            </a>
+        </nav>
+        <div class="sidebar-note">
+            <span class="status-dot" aria-hidden="true"></span>
+            <div>
+                <strong>Local workspace</strong>
+                <p>Data is stored in temporary H2.</p>
+            </div>
+        </div>
+        <div class="sidebar-footer">Cloud monitoring, one step at a time.</div>
+    </aside>
+
+    <main class="main-content">
+        <header class="page-header">
+            <div>
+                <p class="eyebrow">COST MANAGEMENT</p>
+                <h1>Billing overview</h1>
+                <p class="page-description">Review spend, compare periods, and keep a daily report history.</p>
+            </div>
+            <div class="header-status">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>Monitoring workspace</span>
+            </div>
+        </header>
+
+        <section class="billing-toolbar" aria-label="Billing report controls">
+            <div class="account-select">
+                <label for="account-select">Cloud account</label>
+                <select id="account-select" name="account">
+                    <option value="">Loading accounts…</option>
+                </select>
+            </div>
+            <button id="generate-button" class="primary-button" type="button" disabled>
+                <span aria-hidden="true">＋</span>
+                Generate bill
+            </button>
+        </section>
+
+        <p id="page-message" class="page-message" role="status" aria-live="polite">
+            Loading linked cloud accounts…
+        </p>
+
+        <section class="cost-grid" aria-label="Cost summary">
+            <article class="cost-card">
+                <div class="card-heading">
+                    <span class="card-icon icon-blue" aria-hidden="true">↗</span>
+                    <span class="card-period">MONTH TO DATE</span>
+                </div>
+                <h2>Current month cost</h2>
+                <p id="current-cost" class="cost-value">—</p>
+                <p class="card-footnote">AWS unblended cost so far</p>
+            </article>
+            <article class="cost-card">
+                <div class="card-heading">
+                    <span class="card-icon icon-violet" aria-hidden="true">⌁</span>
+                    <span class="card-period">MONTH END</span>
+                </div>
+                <h2>Predicted cost</h2>
+                <p id="forecast-cost" class="cost-value">—</p>
+                <p id="forecast-note" class="card-footnote">AWS Cost Explorer forecast</p>
+            </article>
+            <article class="cost-card">
+                <div class="card-heading">
+                    <span class="card-icon icon-green" aria-hidden="true">◷</span>
+                    <span class="card-period">PREVIOUS MONTH</span>
+                </div>
+                <h2>Last month</h2>
+                <p id="last-month-cost" class="cost-value">—</p>
+                <p class="card-footnote">Completed calendar month</p>
+            </article>
+            <article class="cost-card">
+                <div class="card-heading">
+                    <span class="card-icon icon-orange" aria-hidden="true">⇄</span>
+                    <span class="card-period">PERIOD COMPARISON</span>
+                </div>
+                <h2>Last month this time</h2>
+                <p id="last-month-to-date-cost" class="cost-value">—</p>
+                <p class="card-footnote">Through the matching day last month</p>
+            </article>
+        </section>
+
+        <section class="report-panel billing-detail-panel" aria-labelledby="billing-detail-title">
+            <div class="panel-heading">
+                <div>
+                    <h2 id="billing-detail-title">Service costs and Free Tier usage</h2>
+                    <p>Load actual Cost Explorer charges and Free Tier offer usage separately.</p>
+                </div>
+            </div>
+            <div class="billing-detail-controls">
+                <label>
+                    <span>Start date</span>
+                    <input id="detail-start-date" type="date">
+                </label>
+                <label>
+                    <span>End date</span>
+                    <input id="detail-end-date" type="date">
+                </label>
+                <button id="load-cost-details" class="secondary-button" type="button" disabled>
+                    Load service costs
+                </button>
+                <button id="load-free-tier" class="secondary-button" type="button" disabled>
+                    Load Free Tier usage
+                </button>
+                <label class="detail-refresh-toggle">
+                    <input id="billing-detail-refresh" type="checkbox">
+                    Bypass 1-hour cache (Cost Explorer calls may incur charges)
+                </label>
+            </div>
+            <p id="billing-detail-message" class="detail-message" role="status" aria-live="polite">
+                Choose an account, date range, and which details to load.
+            </p>
+
+            <section class="detail-table-section" aria-labelledby="service-cost-title">
+                <div class="detail-section-heading">
+                    <div>
+                        <h3 id="service-cost-title">Actual billed costs</h3>
+                        <p id="cost-detail-meta">No cost detail loaded.</p>
+                    </div>
+                    <label class="detail-filter">
+                        <span class="visually-hidden">Filter service costs</span>
+                        <input id="cost-detail-filter" type="search" placeholder="Filter service or usage type" disabled>
+                    </label>
+                </div>
+                <div class="table-wrap">
+                    <table class="detail-table">
+                        <thead>
+                        <tr>
+                            <th scope="col">Service</th>
+                            <th scope="col">Usage type</th>
+                            <th scope="col">Cost</th>
+                            <th scope="col">Billing result</th>
+                        </tr>
+                        </thead>
+                        <tbody id="cost-detail-body">
+                        <tr><td colspan="4" class="empty-cell">Load service costs to see billing data.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="detail-table-section" aria-labelledby="free-tier-title">
+                <div class="detail-section-heading">
+                    <div>
+                        <h3 id="free-tier-title">AWS Free Tier offer usage</h3>
+                        <p id="free-tier-meta">No Free Tier usage loaded.</p>
+                    </div>
+                    <label class="detail-filter">
+                        <span class="visually-hidden">Filter Free Tier usage</span>
+                        <input id="free-tier-filter" type="search" placeholder="Filter service, region, or offer" disabled>
+                    </label>
+                </div>
+                <div class="table-wrap">
+                    <table class="detail-table free-tier-table">
+                        <thead>
+                        <tr>
+                            <th scope="col">Service / offer</th>
+                            <th scope="col">Region</th>
+                            <th scope="col">Actual usage</th>
+                            <th scope="col">Forecast usage</th>
+                            <th scope="col">Offer limit</th>
+                        </tr>
+                        </thead>
+                        <tbody id="free-tier-body">
+                        <tr><td colspan="5" class="empty-cell">Load Free Tier usage to see reported offers.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            <p class="billing-detail-note">
+                Cost Explorer can lag and current-period data may be estimated. A missing cost row does not
+                mean a service is free. Free Tier lists offers and usage AWS reports for this account; it is
+                not a complete list of all active services or resources.
+            </p>
+        </section>
+
+        <section class="report-panel">
+            <div class="panel-heading">
+                <div>
+                    <h2>Generated report history</h2>
+                    <p>One saved snapshot per account per day. Re-generating today returns the first snapshot.</p>
+                </div>
+                <span id="history-count" class="history-count">0 reports</span>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                    <tr>
+                        <th scope="col">Generated</th>
+                        <th scope="col">Current month</th>
+                        <th scope="col">Predicted</th>
+                        <th scope="col">Last month</th>
+                        <th scope="col">Last month this time</th>
+                    </tr>
+                    </thead>
+                    <tbody id="history-body">
+                    <tr>
+                        <td colspan="5" class="empty-cell">Choose an account to see its report history.</td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <aside class="info-banner">
+            <span class="info-icon" aria-hidden="true">i</span>
+            <p>
+                These are Cost Explorer estimates, not tax invoices. The first report for an account each day
+                makes up to two AWS Cost Explorer requests (about $0.02); later requests that day reuse the
+                saved snapshot. If a request fails before saving, trying again may make the requests again.
+                Forecasts may be unavailable until AWS has enough history.
+            </p>
+        </aside>
+
+        <footer class="page-footer">
+            <span id="report-updated">No report generated yet</span>
+            <span>Times and report days use UTC</span>
+        </footer>
+    </main>
+</div>
+</body>
+</html>
