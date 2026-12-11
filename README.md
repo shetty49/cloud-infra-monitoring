@@ -137,7 +137,9 @@ repository's Settings > Secrets and variables > Actions), runs `mvn verify` (ski
 ### Running on EC2
 
 Copy `deploy/docker-compose.prod.yml` and your `deploy/deploy.env` to `~/cloud-monitoring` on the
-host (as `docker-compose.prod.yml` and `deploy.env`), then:
+host (as `docker-compose.prod.yml` and `deploy.env`). The compose file starts PostgreSQL next to
+the app (data in the `pgdata` volume), so you only choose a `DB_PASSWORD`; set `DB_URL` only to use
+RDS or a separate database host. Never commit the password; `deploy.env` is git-ignored. Then:
 
 ```bash
 docker compose --env-file deploy.env -f docker-compose.prod.yml up -d

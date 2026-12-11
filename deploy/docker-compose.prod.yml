@@ -1,16 +1,40 @@
 # Run on the EC2 host:  docker compose --env-file deploy.env -f docker-compose.prod.yml up -d
+# Postgres runs alongside the app by default. To use RDS or another host instead, set DB_URL in
+# deploy.env and remove the "postgres" service and the depends_on block.
 services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: cloudmonitoring-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cloudmonitoring
+      POSTGRES_USER: ${DB_USERNAME:-cloudmonitoring}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in deploy.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d cloudmonitoring"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   cloud-monitoring:
     image: ${DOCKERHUB_USERNAME}/${IMAGE_NAME:-cloud-monitoring}:latest
     container_name: cloud-monitoring
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "8080:8080"
     environment:
-      DB_URL: ${DB_URL}
-      DB_USERNAME: ${DB_USERNAME}
+      DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/cloudmonitoring}
+      DB_USERNAME: ${DB_USERNAME:-cloudmonitoring}
       DB_PASSWORD: ${DB_PASSWORD}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       CLOUD_MONITORING_AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+
+volumes:
+  pgdata:
