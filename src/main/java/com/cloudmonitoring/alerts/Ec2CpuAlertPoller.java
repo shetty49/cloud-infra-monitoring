@@ -76,7 +76,7 @@ public class Ec2CpuAlertPoller {
 
     @Scheduled(fixedDelayString = "${cloud-monitoring.alerts.cpu-poll-interval-ms:300000}",
             initialDelayString = "${cloud-monitoring.alerts.cpu-initial-delay-ms:60000}")
-    public void refresh() {
+    public synchronized void refresh() {
         List<String> warnings = new ArrayList<>();
         try {
             for (CloudAccount account : cloudAccountService.findAll()) {
@@ -89,6 +89,10 @@ public class Ec2CpuAlertPoller {
         }
     }
 
+    public synchronized void removeAccount(String accountId) {
+        instanceInventoryByRegion.keySet().removeIf(key -> key.startsWith(accountId + ":"));
+    }
+
     private void pollAccount(CloudAccount account, List<String> warnings) {
         AlertService.AlertRuleSettings rules =
                 alertService.getRuleSettings(account.getId(), account.getName());
@@ -96,19 +100,17 @@ public class Ec2CpuAlertPoller {
             return;
         }
 
-        AwsAccountRoleService.MonitoringSession session;
-        try {
-            session = awsAccountRoleService.openMonitoringSession(account);
+        try (AwsAccountRoleService.MonitoringSession session =
+                     awsAccountRoleService.openMonitoringSession(account)) {
+            List<String> regions = discoverRegions(account, session, warnings);
+            for (String regionName : regions) {
+                pollRegion(account, session, regionName, rules, warnings);
+            }
         } catch (AwsConnectionCheckException | CloudAccountIdentityMismatchException exception) {
-            warnings.add(account.getName() + ": EC2 CPU monitoring could not assume the account role.");
+            warnings.add(account.getName() + " (" + account.getProviderAccountId()
+                    + "): EC2 CPU monitoring could not assume the account role.");
             LOGGER.warn("Could not establish an AWS monitoring session for CPU alerts on account {}.",
                     account.getProviderAccountId(), exception);
-            return;
-        }
-
-        List<String> regions = discoverRegions(account, session, warnings);
-        for (String regionName : regions) {
-            pollRegion(account, session, regionName, rules, warnings);
         }
     }
 
@@ -124,9 +126,11 @@ public class Ec2CpuAlertPoller {
             if (!regions.isEmpty()) {
                 return regions;
             }
-            warnings.add(account.getName() + ": AWS returned no enabled Regions for CPU monitoring.");
+            warnings.add(account.getName() + " (" + account.getProviderAccountId()
+                    + "): AWS returned no enabled Regions for CPU monitoring.");
         } catch (Ec2Exception | SdkClientException exception) {
-            warnings.add(account.getName() + ": EC2 CPU monitoring could not discover enabled Regions; "
+            warnings.add(account.getName() + " (" + account.getProviderAccountId()
+                    + "): EC2 CPU monitoring could not discover enabled Regions; "
                     + "checking " + defaultRegion + " only.");
             LOGGER.warn("Could not discover AWS Regions for CPU alerts on account {}.",
                     account.getProviderAccountId(), exception);

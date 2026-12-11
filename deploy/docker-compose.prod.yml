@@ -1,0 +1,16 @@
+# Run on the EC2 host:  docker compose --env-file deploy.env -f docker-compose.prod.yml up -d
+services:
+  cloud-monitoring:
+    image: ${DOCKERHUB_USERNAME}/${IMAGE_NAME:-cloud-monitoring}:latest
+    container_name: cloud-monitoring
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: ${DB_URL}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      CLOUD_MONITORING_AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}

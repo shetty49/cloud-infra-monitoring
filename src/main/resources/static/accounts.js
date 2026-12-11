@@ -197,6 +197,8 @@
             addCell(row, organizationNames[account.organizationId] || "Organization unavailable");
 
             var connectionCell = document.createElement("td");
+            var actions = document.createElement("div");
+            actions.className = "account-row-actions";
             if (account.provider === "AWS") {
                 var button = document.createElement("button");
                 button.className = "table-action";
@@ -222,12 +224,40 @@
                         button.textContent = "Verify AWS";
                     });
                 });
-                connectionCell.appendChild(button);
+                actions.appendChild(button);
                 connectionCell.appendChild(result);
             } else {
-                connectionCell.textContent = "Verification unavailable";
+                connectionCell.appendChild(document.createTextNode("Verification unavailable"));
             }
             row.appendChild(connectionCell);
+            var removeButton = document.createElement("button");
+            removeButton.className = "table-action remove-account";
+            removeButton.type = "button";
+            removeButton.textContent = "Remove";
+            removeButton.setAttribute("aria-label", "Remove " + account.name + " (" + account.providerAccountId + ")");
+            removeButton.addEventListener("click", function () {
+                if (!window.confirm("Remove " + account.name + " (" + account.providerAccountId
+                        + ") and its saved monitoring data from this app? This cannot be undone. "
+                        + "The cloud account and shared AWS sign-in are not changed.")) {
+                    return;
+                }
+                removeButton.disabled = true;
+                removeButton.textContent = "Removing…";
+                requestJson("/api/v1/accounts/" + encodeURIComponent(account.id), {method: "DELETE"})
+                    .then(function () {
+                        return loadData(organizationSelect.value).then(function () {
+                            setMessage("Account and its saved monitoring data removed.", "success");
+                        }).catch(function (error) {
+                            setMessage("Account removed, but the list could not be refreshed: " + error.message, "error");
+                        });
+                    }).catch(function (error) {
+                        setMessage("Could not remove account: " + error.message, "error");
+                        removeButton.disabled = false;
+                        removeButton.textContent = "Remove";
+                    });
+            });
+            actions.appendChild(removeButton);
+            connectionCell.insertBefore(actions, connectionCell.firstChild);
             accountsBody.appendChild(row);
         });
     }
@@ -358,6 +388,13 @@
             updateAccountButtons();
         });
     });
+
+    requestJson("/api/v1/aws/login/available").then(function (result) {
+        if (!result.available) {
+            awsLoginButton.parentElement.hidden = true;
+            document.getElementById("remote-credentials-note").hidden = false;
+        }
+    }).catch(function () {});
 
     loadData().then(function (results) {
         setMessage(results[0].length === 0

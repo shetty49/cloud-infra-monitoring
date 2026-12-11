@@ -14,7 +14,7 @@ public class AlertServiceTest {
     public void normalSignInsDoNotCreateAlerts() {
         AlertService service = new AlertService();
 
-        service.evaluateActivityEvent(event("ConsoleLogin", "Sign-ins", "SUCCESS", null, null));
+        service.evaluateActivityEvent(event("ConsoleLogin", "Sign-ins", "SUCCESS", null, null), "account-1");
 
         assertEquals(0, service.latest(true).getAlerts().size());
     }
@@ -23,7 +23,7 @@ public class AlertServiceTest {
     public void successfulResourceDeletionCreatesCriticalAlertAndCanBeDismissed() {
         AlertService service = new AlertService();
         service.evaluateActivityEvent(event("DeleteBucket", "Resources", "SUCCESS",
-                "AWS::S3::Bucket", "production-data"));
+                "AWS::S3::Bucket", "production-data"), "account-1");
 
         AlertService.AlertItem alert = service.latest(false).getAlerts().get(0);
         assertEquals("CRITICAL", alert.getSeverity());
@@ -31,8 +31,22 @@ public class AlertServiceTest {
 
         assertEquals("DISMISSED", service.dismiss(alert.getId()).getStatus());
         service.evaluateActivityEvent(event("DeleteBucket", "Resources", "SUCCESS",
-                "AWS::S3::Bucket", "production-data"));
+                "AWS::S3::Bucket", "production-data"), "account-1");
         assertEquals(0, service.latest(false).getAlerts().size());
+    }
+
+    @Test
+    public void activityAlertsUseRegisteredAccountRules() {
+        AlertService service = new AlertService();
+        service.updateRuleSettings("local-account", "Production", true, false, true, true, 90.0, null);
+        service.evaluateActivityEvent(event("DeleteBucket", "Resources", "SUCCESS",
+                "AWS::S3::Bucket", "production-data"), "local-account");
+        assertEquals(0, service.latest(true).getAlerts().size());
+
+        service.updateRuleSettings("local-account", "Production", true, true, true, true, 90.0, null);
+        service.evaluateActivityEvent(event("DeleteBucket", "Resources", "SUCCESS",
+                "AWS::S3::Bucket", "production-data"), "local-account");
+        assertEquals("local-account", service.latest(false).getAlerts().get(0).getAccountId());
     }
 
     @Test

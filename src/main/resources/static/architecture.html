@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>Architecture | Cloud Monitor</title>
+    <link rel="stylesheet" href="/app.css?v=topology-3">
+    <script src="/architecture.js?v=topology-3" defer></script>
+    <script src="/topology.js?v=topology-3" defer></script>
+    <script src="/alerts-notifications.js?v=alerts-2" defer></script>
+</head>
+<body>
+<div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="/?v=topology-3" aria-label="Cloud Monitor home">
+            <span class="brand-mark" aria-hidden="true">C</span>
+            <span>Cloud Monitor</span>
+        </a>
+        <nav class="navigation">
+            <a class="nav-link" href="/?v=topology-3">
+                <span class="nav-icon" aria-hidden="true">$</span>
+                Billing
+            </a>
+            <a class="nav-link" href="/accounts.html?v=topology-3">
+                <span class="nav-icon" aria-hidden="true">▤</span>
+                Accounts
+            </a>
+            <a class="nav-link" href="/resources.html?v=topology-3">
+                <span class="nav-icon" aria-hidden="true">▦</span>
+                Resources
+            </a>
+            <a class="nav-link active" href="/architecture.html?v=topology-3" aria-current="page">
+                <span class="nav-icon" aria-hidden="true">⇢</span>
+                Architecture
+            </a>
+            <a class="nav-link" href="/activity.html?v=topology-3">
+                <span class="nav-icon" aria-hidden="true">⌁</span>
+                Activity
+            </a>
+            <a class="nav-link" href="/alerts.html?v=topology-3">
+                <span class="nav-icon" aria-hidden="true">!</span>
+                Alerts
+                <span id="alert-badge" class="activity-badge" hidden></span>
+            </a>
+        </nav>
+        <div class="sidebar-note">
+            <span class="status-dot" aria-hidden="true"></span>
+            <div>
+                <strong>Local workspace</strong>
+                <p>Data is stored in temporary H2.</p>
+            </div>
+        </div>
+        <div class="sidebar-footer">Cloud monitoring, one step at a time.</div>
+    </aside>
+
+    <main class="main-content">
+        <header class="page-header">
+            <div>
+                <p class="eyebrow">ACCOUNT ARCHITECTURE</p>
+                <h1>Architecture and network flows</h1>
+                <p class="page-description">
+                    Explore discovered AWS networking, services, and this app's API connections separately.
+                </p>
+            </div>
+            <div id="architecture-status" class="header-status" role="status" aria-live="polite">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>Loading registered accounts</span>
+            </div>
+        </header>
+
+        <p id="architecture-message" class="page-message" role="status" aria-live="polite">
+            Loading registered cloud accounts…
+        </p>
+
+        <section class="report-panel architecture-panel" aria-label="Architecture explorer">
+            <div class="architecture-account-toolbar">
+                <label for="architecture-account">Cloud account</label>
+                <select id="architecture-account" name="account">
+                    <option value="">Loading registered accounts…</option>
+                </select>
+                <span id="architecture-account-note">
+                    Each account has its own architecture and permissions.
+                </span>
+            </div>
+            <div class="topology-controls">
+                <label for="topology-region">AWS Region</label>
+                <select id="topology-region" disabled><option value="">Loading Regions…</option></select>
+                <button id="refresh-topology" class="secondary-button" type="button" disabled>Refresh AWS discovery</button>
+                <span id="topology-updated"></span>
+            </div>
+            <div class="activity-tabs topology-tabs" role="group" aria-label="Architecture view">
+                <button type="button" class="activity-tab active" data-architecture-view="topology" aria-pressed="true">Network topology</button>
+                <button type="button" class="activity-tab" data-architecture-view="services" aria-pressed="false">Service inventory</button>
+                <button type="button" class="activity-tab" data-architecture-view="endpoints" aria-pressed="false">App API connections</button>
+            </div>
+            <section id="topology-view" aria-labelledby="topology-heading">
+                <div class="panel-heading">
+                    <div>
+                        <h2 id="topology-heading">Network topology</h2>
+                        <p>Flow diagram shows how traffic reaches your apps and databases. Network layout shows Region → VPC → Availability Zone → subnet. Select a node for details.</p>
+                    </div>
+                </div>
+                <p id="topology-message" class="topology-message" role="status">Loading AWS network configuration…</p>
+                <div class="activity-tabs topology-tabs" role="group" aria-label="Diagram style">
+                    <button type="button" class="activity-tab active" data-topology-mode="flow" aria-pressed="true">Flow diagram</button>
+                    <button type="button" class="activity-tab" data-topology-mode="layout" aria-pressed="false">Network layout</button>
+                </div>
+                <div id="flow-diagram" class="flow-diagram" aria-label="Request flow diagram"></div>
+                <div id="topology-diagram" hidden class="topology-diagram" aria-label="Discovered AWS network topology"></div>
+                <div class="topology-details">
+                    <h3>Selected resource</h3>
+                    <p id="topology-details-intro">Select or focus a resource to inspect its configuration.</p>
+                    <div id="topology-details" aria-live="polite"></div>
+                </div>
+                <p class="topology-note">Associations and route entries are configuration, not proof of traffic or reachability.
+                    Network interfaces indicate placement, not application dependencies. Transit gateway
+                    route-table associations are not yet collected.</p>
+            </section>
+            <section id="services-view" hidden aria-labelledby="services-heading">
+                <div class="panel-heading">
+                    <div>
+                        <h2 id="services-heading">Service inventory</h2>
+                        <p>Resources owned by this account as reported by AWS Resource Explorer. Relationships and application tiers are not inferred.</p>
+                    </div>
+                </div>
+                <p id="services-message" class="topology-message" role="status">Select this view to load the inventory.</p>
+                <div id="services-list" class="service-inventory"></div>
+            </section>
+            <div id="endpoints-view" hidden>
+            <p id="endpoint-message" class="topology-message" role="status">Loading app API observations…</p>
+            <div class="panel-heading architecture-panel-heading">
+                <div>
+                    <h2 id="flow-heading">Observed connection map</h2>
+                    <p>New services and endpoints for this account appear after its first AWS SDK request.</p>
+                </div>
+                <button id="refresh-network" class="secondary-button" type="button">
+                    Refresh DNS observations
+                </button>
+            </div>
+            <div class="architecture-legend" aria-label="Diagram legend">
+                <span><i class="legend-line" aria-hidden="true"></i> Observed AWS API request</span>
+                <span><i class="legend-node" aria-hidden="true"></i> Configured app listener</span>
+                <span><i class="legend-ip" aria-hidden="true"></i> DNS-resolved address</span>
+            </div>
+            <div class="architecture-diagram-wrap">
+                <svg id="network-diagram" class="network-diagram" viewBox="0 0 1000 390"
+                     role="img" aria-label="Live map of the local application and observed AWS API endpoints">
+                    <title>Live map of observed application network endpoints</title>
+                </svg>
+            </div>
+            <div class="architecture-toolbar">
+                <label class="architecture-search">
+                    <span class="visually-hidden">Filter observed endpoints</span>
+                    <input id="endpoint-filter" type="search" placeholder="Filter service, host, or operation">
+                </label>
+                <span id="endpoint-count" class="history-count">0 observed endpoints</span>
+            </div>
+            <div id="endpoint-list" class="endpoint-list" aria-live="polite">
+                <p class="endpoint-empty">Waiting for observed AWS API calls…</p>
+            </div>
+            <section class="endpoint-matrix" aria-labelledby="endpoint-matrix-heading">
+                <div class="panel-heading">
+                    <div>
+                        <h3 id="endpoint-matrix-heading">Observed protocol and port matrix</h3>
+                        <p>These are endpoints the app contacted, not firewall allow rules.</p>
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                        <tr>
+                            <th scope="col">AWS service</th>
+                            <th scope="col">Endpoint hostname</th>
+                            <th scope="col">Protocol</th>
+                            <th scope="col">Port</th>
+                            <th scope="col">Last outcome</th>
+                            <th scope="col">DNS addresses observed</th>
+                        </tr>
+                        </thead>
+                        <tbody id="network-matrix-body">
+                        <tr><td colspan="6" class="empty-cell">No AWS endpoints observed yet.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            </div>
+        </section>
+
+        <section id="endpoint-details-panel" class="report-panel endpoint-details-panel" aria-labelledby="endpoint-details-heading" hidden>
+            <div class="panel-heading">
+                <div>
+                    <h2 id="endpoint-details-heading">Endpoint details</h2>
+                    <p id="endpoint-details-intro">Select or focus an endpoint in the diagram or list.</p>
+                </div>
+            </div>
+            <dl id="endpoint-details" class="endpoint-detail-grid">
+                <div><dt>Service</dt><dd>Select an observed endpoint</dd></div>
+                <div><dt>Scheme and port</dt><dd>Not available</dd></div>
+                <div><dt>Operations seen</dt><dd>Not available</dd></div>
+                <div><dt>Last outcome</dt><dd>Not available</dd></div>
+                <div><dt>Observed DNS addresses</dt><dd>Not available</dd></div>
+                <div><dt>Last observed</dt><dd>Not available</dd></div>
+            </dl>
+        </section>
+
+        <aside id="endpoint-warning" class="info-banner architecture-warning" hidden>
+            <span class="info-icon" aria-hidden="true">i</span>
+            <p>
+                This view records AWS SDK service, operation, endpoint hostname, port, result, and optional DNS
+                answers. DNS answers are observations only; they do not prove an address is allowed by a firewall.
+                These observations are separate from the network topology. They are not firewall allow rules
+                or a log of inbound connections.
+            </p>
+        </aside>
+
+        <footer class="page-footer">
+            <span id="network-updated" hidden>No network snapshot loaded</span>
+            <span id="endpoint-footer" hidden>Endpoint observations are in memory and reset when the app restarts.</span>
+        </footer>
+    </main>
+</div>
+</body>
+</html>

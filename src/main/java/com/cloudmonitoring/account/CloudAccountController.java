@@ -11,6 +11,7 @@ import javax.validation.constraints.NotNull;
 import javax.validation.constraints.Size;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -25,11 +26,14 @@ public class CloudAccountController {
 
     private final CloudAccountService cloudAccountService;
     private final AwsConnectionCheckService awsConnectionCheckService;
+    private final CloudAccountRemovalService accountRemovalService;
 
     public CloudAccountController(CloudAccountService cloudAccountService,
-                                  AwsConnectionCheckService awsConnectionCheckService) {
+                                  AwsConnectionCheckService awsConnectionCheckService,
+                                  CloudAccountRemovalService accountRemovalService) {
         this.cloudAccountService = cloudAccountService;
         this.awsConnectionCheckService = awsConnectionCheckService;
+        this.accountRemovalService = accountRemovalService;
     }
 
     @PostMapping("/api/v1/organizations/{organizationId}/accounts")
@@ -49,6 +53,12 @@ public class CloudAccountController {
     @GetMapping("/api/v1/accounts")
     public List<CloudAccountResponse> findAll() {
         return CloudAccountResponse.from(cloudAccountService.findAll());
+    }
+
+    @DeleteMapping("/api/v1/accounts/{accountId}")
+    public ResponseEntity<Void> remove(@PathVariable String accountId) {
+        accountRemovalService.remove(accountId);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/api/v1/aws/connection-check")

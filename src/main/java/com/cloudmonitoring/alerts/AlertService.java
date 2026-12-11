@@ -39,20 +39,23 @@ public class AlertService {
 
     private final ConcurrentMap<String, AlertRuleSettings> rulesByAccount = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, AlertItem> alertsByFingerprint = new ConcurrentHashMap<>();
+    private final Set<String> removedAccountIds = ConcurrentHashMap.newKeySet();
     private volatile List<String> monitoringWarnings = Collections.emptyList();
 
-    public AlertRuleSettings getRuleSettings(String accountId, String accountName) {
+    public synchronized AlertRuleSettings getRuleSettings(String accountId, String accountName) {
+        requireActiveAccount(accountId);
         return rulesByAccount.computeIfAbsent(accountId,
                 key -> AlertRuleSettings.defaults(accountId, accountName));
     }
 
-    public AlertRuleSettings updateRuleSettings(String accountId, String accountName,
+    public synchronized AlertRuleSettings updateRuleSettings(String accountId, String accountName,
                                                 boolean networkChangesEnabled,
                                                 boolean resourceDeletionsEnabled,
                                                 boolean identityChangesEnabled,
                                                 boolean cpuEnabled,
                                                 double cpuThresholdPercent,
                                                 BigDecimal monthlyBudgetAmount) {
+        requireActiveAccount(accountId);
         AlertRuleSettings settings = new AlertRuleSettings(accountId, accountName, networkChangesEnabled,
                 resourceDeletionsEnabled, identityChangesEnabled, cpuEnabled, cpuThresholdPercent,
                 monthlyBudgetAmount);
@@ -75,12 +78,30 @@ public class AlertService {
         return settings;
     }
 
-    public void evaluateActivityEvent(LoginActivityEvent event) {
+    public synchronized void removeAccount(String accountId, String providerAccountId, String accountName) {
+        removedAccountIds.add(accountId);
+        rulesByAccount.remove(accountId);
+        rulesByAccount.remove(providerAccountId);
+        alertsByFingerprint.values().removeIf(alert -> accountId.equals(alert.getAccountId())
+                || providerAccountId.equals(alert.getAccountId()));
+        monitoringWarnings = monitoringWarnings.stream()
+                .filter(warning -> !warning.startsWith(accountName + " (" + providerAccountId + ")"))
+                .collect(Collectors.collectingAndThen(Collectors.toList(), Collections::unmodifiableList));
+    }
+
+    private void requireActiveAccount(String accountId) {
+        if (removedAccountIds.contains(accountId)) {
+            throw new com.cloudmonitoring.organization.ResourceNotFoundException(
+                    "Cloud account not found: " + accountId);
+        }
+    }
+
+    public void evaluateActivityEvent(LoginActivityEvent event, String accountId) {
         if (!"SUCCESS".equals(event.getResult()) || "Sign-ins".equals(event.getCategory())) {
             return;
         }
 
-        AlertRuleSettings settings = getRuleSettings(event.getAccountId(), event.getAccountName());
+        AlertRuleSettings settings = getRuleSettings(accountId, event.getAccountName());
         String fingerprint;
         String ruleCode;
         String severity;
@@ -113,7 +134,7 @@ public class AlertService {
 
         String summary = reason + " CloudTrail recorded " + event.getEventName()
                 + " in " + event.getRegion() + ".";
-        raiseOnce(fingerprint, ruleCode, severity, title, summary, event.getAccountId(),
+        raiseOnce(fingerprint, ruleCode, severity, title, summary, accountId,
                 event.getAccountName(), event.getRegion(), event.getResourceName(),
                 event.getEventId(), event.getEventName(), event.getEventTime(), null, null, null);
     }

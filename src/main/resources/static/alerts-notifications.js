@@ -7,9 +7,12 @@
     var alertEndpointUnavailable = false;
     var toast;
     var toastTimer;
+    var activityRequestSequence = 0;
 
     function pollActivity() {
-        return fetch("/api/v1/activity/events?limit=500")
+        var sequence = ++activityRequestSequence;
+        var query = window.cloudMonitorActivityQuery ? window.cloudMonitorActivityQuery() : "";
+        return fetch("/api/v1/activity/events?limit=500" + query)
             .then(function (response) {
                 if (!response.ok) {
                     throw new Error("Activity polling failed (" + response.status + ")");
@@ -17,11 +20,15 @@
                 return response.json();
             })
             .then(function (snapshot) {
-                window.dispatchEvent(new CustomEvent("cloudmonitor:login-activity", {detail: snapshot}));
+                if (sequence === activityRequestSequence) {
+                    window.dispatchEvent(new CustomEvent("cloudmonitor:login-activity", {detail: snapshot}));
+                }
             })
             .catch(function (error) {
-                window.dispatchEvent(new CustomEvent("cloudmonitor:login-activity-error", {detail: error}));
-                console.error(error);
+                if (sequence === activityRequestSequence) {
+                    window.dispatchEvent(new CustomEvent("cloudmonitor:login-activity-error", {detail: error}));
+                    console.error(error);
+                }
             });
     }
 

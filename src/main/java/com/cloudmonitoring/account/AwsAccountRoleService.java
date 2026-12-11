@@ -1,5 +1,7 @@
 package com.cloudmonitoring.account;
 
+import com.cloudmonitoring.architecture.AwsNetworkFlowRecorder;
+import com.cloudmonitoring.architecture.AwsNetworkFlowRecorder.AccountScope;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -9,12 +11,15 @@ import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.cloudtrail.CloudTrailClient;
 import software.amazon.awssdk.services.cloudwatch.CloudWatchClient;
 import software.amazon.awssdk.services.costexplorer.CostExplorerClient;
 import software.amazon.awssdk.services.ec2.Ec2Client;
+import software.amazon.awssdk.services.elasticloadbalancingv2.ElasticLoadBalancingV2Client;
+import software.amazon.awssdk.services.rds.RdsClient;
 import software.amazon.awssdk.services.freetier.FreeTierClient;
 import software.amazon.awssdk.services.resourceexplorer2.ResourceExplorer2Client;
 import software.amazon.awssdk.services.sts.StsClient;
@@ -37,6 +42,8 @@ public class AwsAccountRoleService {
     private final String defaultRoleName;
     private final String resourceExplorerRegion;
     private final String credentialsProfile;
+    private final ClientOverrideConfiguration awsClientOverrideConfiguration;
+    private final AwsNetworkFlowRecorder networkFlowRecorder;
 
     public AwsAccountRoleService(StsClient stsClient, CostExplorerClient defaultCostExplorerClient,
                                  FreeTierClient defaultFreeTierClient,
@@ -46,13 +53,17 @@ public class AwsAccountRoleService {
                                  @Value("${cloud-monitoring.aws.resource-explorer.region:${cloud-monitoring.aws.region:us-east-1}}")
                                          String resourceExplorerRegion,
                                  @Value("${cloud-monitoring.aws.credentials-profile:cloud-monitoring-java-login-sdk}")
-                                         String credentialsProfile) {
+                                         String credentialsProfile,
+                                 ClientOverrideConfiguration awsClientOverrideConfiguration,
+                                 AwsNetworkFlowRecorder networkFlowRecorder) {
         this.stsClient = stsClient;
         this.defaultCostExplorerClient = defaultCostExplorerClient;
         this.defaultFreeTierClient = defaultFreeTierClient;
         this.defaultResourceExplorer2Client = defaultResourceExplorer2Client;
         this.resourceExplorerRegion = resourceExplorerRegion;
         this.credentialsProfile = credentialsProfile;
+        this.awsClientOverrideConfiguration = awsClientOverrideConfiguration;
+        this.networkFlowRecorder = networkFlowRecorder;
         if (defaultRoleName == null || !ROLE_NAME_PATTERN.matcher(defaultRoleName).matches()) {
             throw new IllegalArgumentException("cloud-monitoring.aws.default-role-name must be a valid IAM role name");
         }
@@ -80,49 +91,76 @@ public class AwsAccountRoleService {
     }
 
     public CostExplorerSession openCostExplorerSession(CloudAccount account) {
-        AwsCredentialsProvider credentialsProvider = credentialsFor(account);
-        if (credentialsProvider == null) {
-            return new CostExplorerSession(defaultCostExplorerClient, false);
-        }
+        AccountScope accountScope = networkFlowRecorder.forAccount(account.getId());
+        try {
+            AwsCredentialsProvider credentialsProvider = credentialsFor(account);
+            if (credentialsProvider == null) {
+                return new CostExplorerSession(defaultCostExplorerClient, false, accountScope);
+            }
 
-        CostExplorerClient client = CostExplorerClient.builder()
-                .region(Region.US_EAST_1)
-                .credentialsProvider(credentialsProvider)
-                .httpClientBuilder(UrlConnectionHttpClient.builder())
-                .build();
-        return new CostExplorerSession(client, true);
+            CostExplorerClient client = CostExplorerClient.builder()
+                    .region(Region.US_EAST_1)
+                    .credentialsProvider(credentialsProvider)
+                    .overrideConfiguration(awsClientOverrideConfiguration)
+                    .httpClientBuilder(UrlConnectionHttpClient.builder())
+                    .build();
+            return new CostExplorerSession(client, true, accountScope);
+        } catch (RuntimeException | Error exception) {
+            accountScope.close();
+            throw exception;
+        }
     }
 
     public FreeTierSession openFreeTierSession(CloudAccount account) {
-        AwsCredentialsProvider credentialsProvider = credentialsFor(account);
-        if (credentialsProvider == null) {
-            return new FreeTierSession(defaultFreeTierClient, false);
-        }
+        AccountScope accountScope = networkFlowRecorder.forAccount(account.getId());
+        try {
+            AwsCredentialsProvider credentialsProvider = credentialsFor(account);
+            if (credentialsProvider == null) {
+                return new FreeTierSession(defaultFreeTierClient, false, accountScope);
+            }
 
-        FreeTierClient client = FreeTierClient.builder()
-                .region(Region.US_EAST_1)
-                .credentialsProvider(credentialsProvider)
-                .httpClientBuilder(UrlConnectionHttpClient.builder())
-                .build();
-        return new FreeTierSession(client, true);
+            FreeTierClient client = FreeTierClient.builder()
+                    .region(Region.US_EAST_1)
+                    .credentialsProvider(credentialsProvider)
+                    .overrideConfiguration(awsClientOverrideConfiguration)
+                    .httpClientBuilder(UrlConnectionHttpClient.builder())
+                    .build();
+            return new FreeTierSession(client, true, accountScope);
+        } catch (RuntimeException | Error exception) {
+            accountScope.close();
+            throw exception;
+        }
     }
 
     public ResourceExplorerSession openResourceExplorerSession(CloudAccount account) {
-        AwsCredentialsProvider credentialsProvider = credentialsFor(account);
-        if (credentialsProvider == null) {
-            return new ResourceExplorerSession(defaultResourceExplorer2Client, false);
-        }
+        AccountScope accountScope = networkFlowRecorder.forAccount(account.getId());
+        try {
+            AwsCredentialsProvider credentialsProvider = credentialsFor(account);
+            if (credentialsProvider == null) {
+                return new ResourceExplorerSession(defaultResourceExplorer2Client, false, accountScope);
+            }
 
-        ResourceExplorer2Client client = ResourceExplorer2Client.builder()
-                .region(Region.of(resourceExplorerRegion))
-                .credentialsProvider(credentialsProvider)
-                .httpClientBuilder(UrlConnectionHttpClient.builder())
-                .build();
-        return new ResourceExplorerSession(client, true);
+            ResourceExplorer2Client client = ResourceExplorer2Client.builder()
+                    .region(Region.of(resourceExplorerRegion))
+                    .credentialsProvider(credentialsProvider)
+                    .overrideConfiguration(awsClientOverrideConfiguration)
+                    .httpClientBuilder(UrlConnectionHttpClient.builder())
+                    .build();
+            return new ResourceExplorerSession(client, true, accountScope);
+        } catch (RuntimeException | Error exception) {
+            accountScope.close();
+            throw exception;
+        }
     }
 
     public MonitoringSession openMonitoringSession(CloudAccount account) {
-        return new MonitoringSession(credentialsFor(account));
+        AccountScope accountScope = networkFlowRecorder.forAccount(account.getId());
+        try {
+            return new MonitoringSession(credentialsFor(account), awsClientOverrideConfiguration, accountScope);
+        } catch (RuntimeException | Error exception) {
+            accountScope.close();
+            throw exception;
+        }
     }
 
     private AwsCredentialsProvider credentialsFor(CloudAccount account) {
@@ -201,8 +239,9 @@ public class AwsAccountRoleService {
             return "The AWS session for profile '" + credentialsProfile
                     + "' has expired. Click 'Sign in to AWS and verify' to sign in again.";
         }
-        return "Could not load credentials from AWS profile '" + credentialsProfile
-                + "' or reach AWS STS. Check the profile configuration and network connection.";
+        return "Could not load AWS credentials (profile '" + credentialsProfile
+                + "', environment variables, or an EC2 instance role) or reach AWS STS. "
+                + "Check the credentials and network connection.";
     }
 
     private boolean hasExpiredSession(Throwable exception) {
@@ -289,10 +328,12 @@ public class AwsAccountRoleService {
 
         private final CostExplorerClient client;
         private final boolean closeClient;
+        private final AccountScope accountScope;
 
-        private CostExplorerSession(CostExplorerClient client, boolean closeClient) {
+        private CostExplorerSession(CostExplorerClient client, boolean closeClient, AccountScope accountScope) {
             this.client = client;
             this.closeClient = closeClient;
+            this.accountScope = accountScope;
         }
 
         public CostExplorerClient getClient() {
@@ -301,8 +342,12 @@ public class AwsAccountRoleService {
 
         @Override
         public void close() {
-            if (closeClient) {
-                client.close();
+            try {
+                if (closeClient) {
+                    client.close();
+                }
+            } finally {
+                accountScope.close();
             }
         }
     }
@@ -311,10 +356,12 @@ public class AwsAccountRoleService {
 
         private final FreeTierClient client;
         private final boolean closeClient;
+        private final AccountScope accountScope;
 
-        private FreeTierSession(FreeTierClient client, boolean closeClient) {
+        private FreeTierSession(FreeTierClient client, boolean closeClient, AccountScope accountScope) {
             this.client = client;
             this.closeClient = closeClient;
+            this.accountScope = accountScope;
         }
 
         public FreeTierClient getClient() {
@@ -323,8 +370,12 @@ public class AwsAccountRoleService {
 
         @Override
         public void close() {
-            if (closeClient) {
-                client.close();
+            try {
+                if (closeClient) {
+                    client.close();
+                }
+            } finally {
+                accountScope.close();
             }
         }
     }
@@ -333,10 +384,13 @@ public class AwsAccountRoleService {
 
         private final ResourceExplorer2Client client;
         private final boolean closeClient;
+        private final AccountScope accountScope;
 
-        private ResourceExplorerSession(ResourceExplorer2Client client, boolean closeClient) {
+        private ResourceExplorerSession(ResourceExplorer2Client client, boolean closeClient,
+                                        AccountScope accountScope) {
             this.client = client;
             this.closeClient = closeClient;
+            this.accountScope = accountScope;
         }
 
         public ResourceExplorer2Client getClient() {
@@ -345,30 +399,74 @@ public class AwsAccountRoleService {
 
         @Override
         public void close() {
-            if (closeClient) {
-                client.close();
+            try {
+                if (closeClient) {
+                    client.close();
+                }
+            } finally {
+                accountScope.close();
             }
         }
     }
 
-    public static class MonitoringSession {
+    public static class MonitoringSession implements AutoCloseable {
 
         private final AwsCredentialsProvider credentialsProvider;
+        private final ClientOverrideConfiguration clientOverrideConfiguration;
+        private final AccountScope accountScope;
 
-        private MonitoringSession(AwsCredentialsProvider credentialsProvider) {
+        private MonitoringSession(AwsCredentialsProvider credentialsProvider,
+                                  ClientOverrideConfiguration clientOverrideConfiguration,
+                                  AccountScope accountScope) {
             this.credentialsProvider = credentialsProvider;
+            this.clientOverrideConfiguration = clientOverrideConfiguration;
+            this.accountScope = accountScope;
         }
 
         public Ec2Client createEc2Client(Region region) {
             if (credentialsProvider == null) {
                 return Ec2Client.builder()
                         .region(region)
+                        .overrideConfiguration(clientOverrideConfiguration)
                         .httpClientBuilder(UrlConnectionHttpClient.builder())
                         .build();
             }
             return Ec2Client.builder()
                     .region(region)
                     .credentialsProvider(credentialsProvider)
+                    .overrideConfiguration(clientOverrideConfiguration)
+                    .httpClientBuilder(UrlConnectionHttpClient.builder())
+                    .build();
+        }
+
+        public ElasticLoadBalancingV2Client createElasticLoadBalancingClient(Region region) {
+            if (credentialsProvider == null) {
+                return ElasticLoadBalancingV2Client.builder()
+                        .region(region)
+                        .overrideConfiguration(clientOverrideConfiguration)
+                        .httpClientBuilder(UrlConnectionHttpClient.builder())
+                        .build();
+            }
+            return ElasticLoadBalancingV2Client.builder()
+                    .region(region)
+                    .credentialsProvider(credentialsProvider)
+                    .overrideConfiguration(clientOverrideConfiguration)
+                    .httpClientBuilder(UrlConnectionHttpClient.builder())
+                    .build();
+        }
+
+        public RdsClient createRdsClient(Region region) {
+            if (credentialsProvider == null) {
+                return RdsClient.builder()
+                        .region(region)
+                        .overrideConfiguration(clientOverrideConfiguration)
+                        .httpClientBuilder(UrlConnectionHttpClient.builder())
+                        .build();
+            }
+            return RdsClient.builder()
+                    .region(region)
+                    .credentialsProvider(credentialsProvider)
+                    .overrideConfiguration(clientOverrideConfiguration)
                     .httpClientBuilder(UrlConnectionHttpClient.builder())
                     .build();
         }
@@ -377,12 +475,14 @@ public class AwsAccountRoleService {
             if (credentialsProvider == null) {
                 return CloudTrailClient.builder()
                         .region(region)
+                        .overrideConfiguration(clientOverrideConfiguration)
                         .httpClientBuilder(UrlConnectionHttpClient.builder())
                         .build();
             }
             return CloudTrailClient.builder()
                     .region(region)
                     .credentialsProvider(credentialsProvider)
+                    .overrideConfiguration(clientOverrideConfiguration)
                     .httpClientBuilder(UrlConnectionHttpClient.builder())
                     .build();
         }
@@ -391,14 +491,21 @@ public class AwsAccountRoleService {
             if (credentialsProvider == null) {
                 return CloudWatchClient.builder()
                         .region(region)
+                        .overrideConfiguration(clientOverrideConfiguration)
                         .httpClientBuilder(UrlConnectionHttpClient.builder())
                         .build();
             }
             return CloudWatchClient.builder()
                     .region(region)
                     .credentialsProvider(credentialsProvider)
+                    .overrideConfiguration(clientOverrideConfiguration)
                     .httpClientBuilder(UrlConnectionHttpClient.builder())
                     .build();
+        }
+
+        @Override
+        public void close() {
+            accountScope.close();
         }
     }
 

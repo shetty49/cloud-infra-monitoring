@@ -109,6 +109,10 @@ public class ResourceInventoryService {
         return response;
     }
 
+    public synchronized void removeAccount(String accountId) {
+        cache.keySet().removeIf(key -> accountId.equals(key.accountId));
+    }
+
     private String normalizeQuery(String query) {
         String normalized = query == null ? "" : query.trim();
         if (normalized.isEmpty()) {

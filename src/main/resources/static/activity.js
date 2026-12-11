@@ -13,6 +13,11 @@
     var selectedView = "all";
     var currentEvents = [];
 
+    window.cloudMonitorActivityQuery = function () {
+        return "&view=" + encodeURIComponent(selectedView)
+            + "&includeAppEvents=" + document.getElementById("activity-include-app").checked;
+    };
+
     function formatDate(value) {
         return value
             ? new Intl.DateTimeFormat(undefined, {
@@ -278,6 +283,9 @@
         } else if (snapshot.refreshing) {
             activityMessage.textContent = "Checking linked AWS accounts for sign-ins and changes…";
             activityMessage.className = "page-message";
+        } else if (snapshot.historyPending) {
+            activityMessage.textContent = "Recent activity is available; older CloudTrail history is still loading.";
+            activityMessage.className = "page-message";
         } else if (currentEvents.length === 0) {
             activityMessage.textContent = "No CloudTrail activity found yet. The feed updates automatically.";
             activityMessage.className = "page-message";
@@ -300,12 +308,22 @@
                 tab.classList.toggle("active", active);
                 tab.setAttribute("aria-pressed", String(active));
             });
-            populateFilters(currentEvents);
+            currentEvents = [];
             renderEvents();
+            activityMessage.textContent = "Loading selected activity view…";
+            if (window.refreshCloudMonitorLoginActivity) {
+                window.refreshCloudMonitorLoginActivity();
+            }
         });
     });
 
-    document.querySelectorAll(".activity-toolbar input, .activity-toolbar select").forEach(function (filter) {
+    document.getElementById("activity-include-app").addEventListener("change", function () {
+        if (window.refreshCloudMonitorLoginActivity) {
+            window.refreshCloudMonitorLoginActivity();
+        }
+    });
+
+    document.querySelectorAll(".activity-toolbar input:not(#activity-include-app), .activity-toolbar select").forEach(function (filter) {
         filter.addEventListener("input", renderEvents);
         filter.addEventListener("change", renderEvents);
     });

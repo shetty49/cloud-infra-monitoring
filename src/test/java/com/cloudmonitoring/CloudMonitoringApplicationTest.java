@@ -1,7 +1,15 @@
 package com.cloudmonitoring;
 
+import com.cloudmonitoring.alerts.AlertService;
+import com.cloudmonitoring.architecture.AwsNetworkFlowRecorder;
+import com.cloudmonitoring.billing.BillingReportStorageService;
+import com.cloudmonitoring.billing.DailyCostStorageService;
+import com.cloudmonitoring.billing.ForecastStatus;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Collections;
@@ -37,12 +45,17 @@ import software.amazon.awssdk.services.sts.model.AssumedRoleUser;
 import software.amazon.awssdk.services.sts.model.GetCallerIdentityResponse;
 
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.mockito.ArgumentMatchers.any;
@@ -63,6 +76,18 @@ public class CloudMonitoringApplicationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private DailyCostStorageService dailyCostStorage;
+
+    @Autowired
+    private BillingReportStorageService billingReportStorage;
+
+    @Autowired
+    private AlertService alertService;
+
+    @Autowired
+    private AwsNetworkFlowRecorder networkRecorder;
+
     @MockBean
     private StsClient stsClient;
 
@@ -80,6 +105,107 @@ public class CloudMonitoringApplicationTest {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
                 .andExpect(content().json("{\"status\":\"UP\"}"));
+    }
+
+    @Test
+    public void staticPagesDoNotReuseOldJarTimestamps() throws Exception {
+        mockMvc.perform(get("/accounts.html").header("If-Modified-Since", "Fri, 01 Feb 1980 00:00:00 GMT"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        mockMvc.perform(get("/api/v1/activity/events").param("view", "invalid"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    public void architectureNavigationIsAvailableOnAllPages() throws Exception {
+        for (String page : new String[]{"/index.html", "/accounts.html", "/resources.html",
+                "/architecture.html", "/activity.html", "/alerts.html"}) {
+            mockMvc.perform(get(page))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("href=\"/architecture.html?v=topology-3\"")));
+        }
+        mockMvc.perform(get("/api/v1/architecture/topology").param("accountId", "missing"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    public void removingAccountClearsItsDataButPreservesOtherAccounts() throws Exception {
+        String first = createCloudAccount("111111111111", "Remove test first");
+        String second = createCloudAccount("222222222222", "Remove test second");
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        for (String id : new String[]{first, second}) {
+            dailyCostStorage.save(id, today, today,
+                    Collections.singletonMap(today,
+                            new DailyCostStorageService.CostValue(BigDecimal.ONE, "USD")), Instant.now());
+            billingReportStorage.saveFirstForDate(id, today, BigDecimal.ONE, BigDecimal.ONE,
+                    ForecastStatus.AVAILABLE, null, BigDecimal.ONE, BigDecimal.ONE,
+                    "USD", "UnblendedCost", Instant.now());
+            alertService.evaluateCpuCondition(id, "Test", "us-east-1", "i-test", "Test",
+                    80, 90.0, true);
+            try (AwsNetworkFlowRecorder.AccountScope ignored = networkRecorder.forAccount(id)) {
+                networkRecorder.recordAttempt("sts", "GetCallerIdentity", URI.create("https://localhost/"));
+            }
+        }
+
+        mockMvc.perform(delete("/api/v1/accounts/" + first)).andExpect(status().isNoContent());
+        mockMvc.perform(delete("/api/v1/accounts/" + first)).andExpect(status().isNotFound());
+        assertTrue(dailyCostStorage.find(first, today, today).isEmpty());
+        assertFalse(dailyCostStorage.find(second, today, today).isEmpty());
+        assertFalse(billingReportStorage.findForDate(first, today).isPresent());
+        assertTrue(billingReportStorage.findForDate(second, today).isPresent());
+        assertFalse(alertService.latest(true).getAlerts().stream()
+                .anyMatch(alert -> first.equals(alert.getAccountId())));
+        assertTrue(alertService.latest(true).getAlerts().stream()
+                .anyMatch(alert -> second.equals(alert.getAccountId())));
+        assertTrue(networkRecorder.snapshot(first, "", "AWS", "localhost", 8080, false)
+                .getEndpoints().isEmpty());
+        try (AwsNetworkFlowRecorder.AccountScope ignored = networkRecorder.forAccount(first)) {
+            assertEquals(null, networkRecorder.recordAttempt(
+                    "sts", "GetCallerIdentity", URI.create("https://localhost/")));
+        }
+        assertEquals(1, networkRecorder.snapshot(second, "", "AWS", "localhost", 8080, false)
+                .getEndpoints().size());
+        mockMvc.perform(get("/api/v1/architecture/network").param("accountId", first))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/architecture/network").param("accountId", second))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/accounts/" + second)).andExpect(status().isNoContent());
+        String registeredAgain = createCloudAccount("111111111111", "Registered again");
+        mockMvc.perform(delete("/api/v1/accounts/" + registeredAgain)).andExpect(status().isNoContent());
+    }
+
+    @Test
+    public void architecturePageAndNetworkSnapshotAreAvailable() throws Exception {
+        mockMvc.perform(get("/architecture.html"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "Observed protocol and port matrix")));
+
+        mockMvc.perform(get("/api/v1/architecture/network"))
+                .andExpect(status().isBadRequest());
+
+        String productionAccountId = createCloudAccount(
+                Long.toString(100000000000L + Math.abs(UUID.randomUUID().getLeastSignificantBits() % 899999999999L)),
+                "Architecture production");
+        mockMvc.perform(get("/api/v1/architecture/network")
+                        .param("accountId", productionAccountId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accountId", is(productionAccountId)))
+                .andExpect(jsonPath("$.accountName", is("Architecture production")))
+                .andExpect(jsonPath("$.listenerScope", is("LOOPBACK_ONLY")))
+                .andExpect(jsonPath("$.allowRulesAvailable", is(false)))
+                .andExpect(jsonPath("$.vpcRouteTablesAvailable", is(false)))
+                .andExpect(jsonPath("$.endpoints.length()", is(0)));
+
+        String sandboxAccountId = createCloudAccount(
+                Long.toString(100000000000L + Math.abs(UUID.randomUUID().getLeastSignificantBits() % 899999999999L)),
+                "Architecture sandbox");
+        mockMvc.perform(get("/api/v1/architecture/network")
+                        .param("accountId", sandboxAccountId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accountId", is(sandboxAccountId)))
+                .andExpect(jsonPath("$.accountName", is("Architecture sandbox")))
+                .andExpect(jsonPath("$.endpoints.length()", is(0)));
     }
 
     @Test

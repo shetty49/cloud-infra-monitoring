@@ -1,5 +1,6 @@
 package com.cloudmonitoring.account;
 
+import java.util.Collections;
 import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,6 +22,11 @@ public class AwsCliLoginController {
     @PostMapping(value = "/start", consumes = MediaType.APPLICATION_JSON_VALUE)
     public AwsCliLoginService.LoginStatus start(@RequestBody Map<String, Object> request) {
         return awsCliLoginService.startLogin();
+    }
+
+    @GetMapping("/available")
+    public Map<String, Boolean> available() {
+        return Collections.singletonMap("available", awsCliLoginService.isAvailable());
     }
 
     @GetMapping("/status")

@@ -3,6 +3,8 @@ package com.cloudmonitoring.account;
 import com.cloudmonitoring.organization.Organization;
 import com.cloudmonitoring.organization.ResourceNotFoundException;
 import com.cloudmonitoring.organization.OrganizationService;
+import com.cloudmonitoring.billing.BillingReportRepository;
+import com.cloudmonitoring.billing.DailyCostRepository;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,11 +14,17 @@ public class CloudAccountService {
 
     private final CloudAccountRepository cloudAccountRepository;
     private final OrganizationService organizationService;
+    private final DailyCostRepository dailyCostRepository;
+    private final BillingReportRepository billingReportRepository;
 
     public CloudAccountService(CloudAccountRepository cloudAccountRepository,
-                               OrganizationService organizationService) {
+                               OrganizationService organizationService,
+                               DailyCostRepository dailyCostRepository,
+                               BillingReportRepository billingReportRepository) {
         this.cloudAccountRepository = cloudAccountRepository;
         this.organizationService = organizationService;
+        this.dailyCostRepository = dailyCostRepository;
+        this.billingReportRepository = billingReportRepository;
     }
 
     @Transactional
@@ -47,5 +55,14 @@ public class CloudAccountService {
     public CloudAccount findById(String id) {
         return cloudAccountRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Cloud account not found: " + id));
+    }
+
+    @Transactional
+    public CloudAccount delete(String id) {
+        CloudAccount account = findById(id);
+        billingReportRepository.deleteAllByCloudAccountId(id);
+        dailyCostRepository.deleteAllByCloudAccountId(id);
+        cloudAccountRepository.delete(account);
+        return account;
     }
 }

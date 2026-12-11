@@ -10,6 +10,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.cloudtrail.CloudTrailClient;
@@ -21,6 +23,8 @@ import software.amazon.awssdk.services.ec2.model.DescribeRegionsResponse;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -28,6 +32,96 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class LoginActivityServiceTest {
+
+    @Test
+    public void filtersViewsAndAppEventsBeforeApplyingLimit() {
+        CloudAccount account = new CloudAccount(
+                new Organization("Engineering"), CloudProvider.AWS, "111122223333", "Production", null);
+        CloudAccountService accountService = mock(CloudAccountService.class);
+        AwsAccountRoleService roleService = mock(AwsAccountRoleService.class);
+        AwsAccountRoleService.MonitoringSession session = mock(AwsAccountRoleService.MonitoringSession.class);
+        Ec2Client ec2 = mock(Ec2Client.class);
+        CloudTrailClient trail = mock(CloudTrailClient.class);
+        when(accountService.findAll()).thenReturn(Collections.singletonList(account));
+        when(roleService.openMonitoringSession(account)).thenReturn(session);
+        when(session.createEc2Client(Region.US_EAST_1)).thenReturn(ec2);
+        when(ec2.describeRegions()).thenReturn(DescribeRegionsResponse.builder().regions(
+                software.amazon.awssdk.services.ec2.model.Region.builder().regionName("us-east-1").build()).build());
+        when(session.createCloudTrailClient(Region.US_EAST_1)).thenReturn(trail);
+
+        List<Event> events = new ArrayList<>();
+        Instant now = Instant.now();
+        events.add(Event.builder().eventId("admin").eventTime(now.minusSeconds(30)).eventName("CreateRole")
+                .cloudTrailEvent("{\"eventName\":\"CreateRole\",\"readOnly\":\"false\","
+                        + "\"userIdentity\":{\"type\":\"IAMUser\"}}").build());
+        for (int i = 0; i < 501; i++) {
+            events.add(Event.builder().eventId("app-" + i).eventTime(now).eventName("AssumeRole")
+                    .cloudTrailEvent("{\"eventName\":\"AssumeRole\","
+                            + "\"userIdentity\":{\"type\":\"AssumedRole\"},"
+                            + "\"requestParameters\":{\"roleSessionName\":\"cloud-monitoring-test\"}}").build());
+        }
+        when(trail.lookupEvents(any(LookupEventsRequest.class)))
+                .thenReturn(LookupEventsResponse.builder().events(events).build());
+        LoginActivityService service = new LoginActivityService(accountService, roleService,
+                new CloudTrailLoginEventMapper(new ObjectMapper()), mock(AlertService.class), "us-east-1");
+        service.refresh();
+
+        assertEquals(500, service.latest(500).getEvents().size());
+        assertEquals("admin", service.latest(500, "admin", false).getEvents().get(0).getEventId());
+        assertEquals("admin", service.latest(500, "all", false).getEvents().get(0).getEventId());
+        assertEquals(500, service.latest(500, "sign-ins", true).getEvents().size());
+        assertEquals(0, service.latest(500, "sign-ins", false).getEvents().size());
+    }
+
+    @Test
+    public void scansRecentEventsInEveryRegionWhileBackfillContinues() {
+        CloudAccount account = new CloudAccount(
+                new Organization("Engineering"), CloudProvider.AWS, "111122223333", "Production", null);
+        CloudAccountService accountService = mock(CloudAccountService.class);
+        AwsAccountRoleService roleService = mock(AwsAccountRoleService.class);
+        AwsAccountRoleService.MonitoringSession session = mock(AwsAccountRoleService.MonitoringSession.class);
+        Ec2Client ec2 = mock(Ec2Client.class);
+        CloudTrailClient east = mock(CloudTrailClient.class);
+        CloudTrailClient west = mock(CloudTrailClient.class);
+        AlertService alerts = mock(AlertService.class);
+        when(accountService.findAll()).thenReturn(Collections.singletonList(account));
+        when(roleService.openMonitoringSession(account)).thenReturn(session);
+        when(session.createEc2Client(Region.US_EAST_1)).thenReturn(ec2);
+        when(ec2.describeRegions()).thenReturn(DescribeRegionsResponse.builder().regions(
+                software.amazon.awssdk.services.ec2.model.Region.builder().regionName("us-east-1").build(),
+                software.amazon.awssdk.services.ec2.model.Region.builder().regionName("us-west-2").build()).build());
+        when(session.createCloudTrailClient(Region.US_EAST_1)).thenReturn(east);
+        when(session.createCloudTrailClient(Region.US_WEST_2)).thenReturn(west);
+        LookupEventsResponse empty = LookupEventsResponse.builder().build();
+        when(east.lookupEvents(any(LookupEventsRequest.class))).thenReturn(empty,
+                LookupEventsResponse.builder().nextToken("next-page").build(),
+                empty, empty, empty);
+        when(west.lookupEvents(any(LookupEventsRequest.class))).thenReturn(empty);
+        LoginActivityService service = new LoginActivityService(accountService, roleService,
+                new CloudTrailLoginEventMapper(new ObjectMapper()), alerts, "us-east-1");
+
+        service.refresh();
+        assertTrue(service.latest(10).isHistoryPending());
+        verify(west, times(3)).lookupEvents(any(LookupEventsRequest.class));
+        service.refresh();
+        assertFalse(service.latest(10).isHistoryPending());
+        verify(west, times(4)).lookupEvents(any(LookupEventsRequest.class));
+        org.mockito.ArgumentCaptor<LookupEventsRequest> requests =
+                org.mockito.ArgumentCaptor.forClass(LookupEventsRequest.class);
+        verify(east, times(5)).lookupEvents(requests.capture());
+        LookupEventsRequest firstHistory = requests.getAllValues().get(1);
+        LookupEventsRequest secondHistory = requests.getAllValues().get(4);
+        assertEquals("next-page", secondHistory.nextToken());
+        assertEquals("ReadOnly", firstHistory.lookupAttributes().get(0).attributeKeyAsString());
+        assertEquals("false", firstHistory.lookupAttributes().get(0).attributeValue());
+        assertEquals(firstHistory.lookupAttributes(), secondHistory.lookupAttributes());
+        assertEquals(firstHistory.startTime(), secondHistory.startTime());
+        assertEquals(firstHistory.endTime(), secondHistory.endTime());
+
+        service.removeAccount(account.getId(), account.getProviderAccountId(), account.getName());
+        service.refresh();
+        verify(west, times(7)).lookupEvents(any(LookupEventsRequest.class));
+    }
 
     @Test
     public void collectsLoginEventsFromEnabledRegions() {
@@ -155,11 +249,14 @@ public class LoginActivityServiceTest {
                 .filter(event -> "ConsoleLogin".equals(event.getEventName()))
                 .findFirst().get().getUsername());
         assertEquals(Collections.emptyList(), snapshot.getWarnings());
-        verify(alertService, times(3)).evaluateActivityEvent(any());
+        verify(alertService, times(3)).evaluateActivityEvent(any(), org.mockito.ArgumentMatchers.eq(account.getId()));
         assertNotNull(snapshot.getLastUpdated());
         org.mockito.ArgumentCaptor<LookupEventsRequest> requestCaptor =
                 org.mockito.ArgumentCaptor.forClass(LookupEventsRequest.class);
-        verify(cloudTrailClient, times(1)).lookupEvents(requestCaptor.capture());
+        verify(cloudTrailClient, times(3)).lookupEvents(requestCaptor.capture());
         assertEquals(Collections.emptyList(), requestCaptor.getValue().lookupAttributes());
+
+        service.removeAccount(account.getId(), account.getProviderAccountId(), account.getName());
+        assertEquals(0, service.latest(100).getEvents().size());
     }
 }

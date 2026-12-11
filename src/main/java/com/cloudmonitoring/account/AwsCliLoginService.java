@@ -48,6 +48,10 @@ public class AwsCliLoginService {
         this.serverAddress = serverAddress;
     }
 
+    public boolean isAvailable() {
+        return isLoopbackAddress(serverAddress);
+    }
+
     public synchronized LoginStatus startLogin() {
         if (!isLoopbackAddress(serverAddress)) {
             throw new AwsConnectionCheckException(

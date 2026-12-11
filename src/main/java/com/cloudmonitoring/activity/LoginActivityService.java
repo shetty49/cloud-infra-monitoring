@@ -27,6 +27,8 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.cloudtrail.CloudTrailClient;
 import software.amazon.awssdk.services.cloudtrail.model.CloudTrailException;
 import software.amazon.awssdk.services.cloudtrail.model.Event;
+import software.amazon.awssdk.services.cloudtrail.model.LookupAttribute;
+import software.amazon.awssdk.services.cloudtrail.model.LookupAttributeKey;
 import software.amazon.awssdk.services.cloudtrail.model.LookupEventsRequest;
 import software.amazon.awssdk.services.cloudtrail.model.LookupEventsResponse;
 import software.amazon.awssdk.services.ec2.Ec2Client;
@@ -48,6 +50,7 @@ public class LoginActivityService {
     private final AtomicBoolean refreshing = new AtomicBoolean();
     private final Map<String, LoginActivityEvent> eventsById = new ConcurrentHashMap<>();
     private final Map<String, Instant> lastScannedByAccountRegion = new ConcurrentHashMap<>();
+    private final Map<String, BackfillState> historyByAccountRegion = new ConcurrentHashMap<>();
 
     private volatile Instant lastUpdated;
     private volatile List<String> warnings = Collections.emptyList();
@@ -69,64 +72,96 @@ public class LoginActivityService {
             return;
         }
 
-        List<String> refreshWarnings = new ArrayList<>();
-        Instant refreshTime = Instant.now();
         try {
-            for (CloudAccount account : cloudAccountService.findAll()) {
-                if (account.getProvider() == CloudProvider.AWS) {
-                    synchronizeAccount(account, refreshTime, refreshWarnings);
+            synchronized (this) {
+                List<String> refreshWarnings = new ArrayList<>();
+                Instant refreshTime = Instant.now();
+                for (CloudAccount account : cloudAccountService.findAll()) {
+                    if (account.getProvider() == CloudProvider.AWS) {
+                        synchronizeAccount(account, refreshTime, refreshWarnings);
+                    }
                 }
+                removeExpiredEvents(refreshTime);
+                warnings = Collections.unmodifiableList(refreshWarnings);
+                lastUpdated = refreshTime;
             }
-            removeExpiredEvents(refreshTime);
-            warnings = Collections.unmodifiableList(refreshWarnings);
-            lastUpdated = refreshTime;
         } finally {
             refreshing.set(false);
         }
     }
 
+    public synchronized void removeAccount(String accountId, String providerAccountId, String accountName) {
+        eventsById.values().removeIf(event -> providerAccountId.equals(event.getAccountId()));
+        lastScannedByAccountRegion.keySet().removeIf(key -> key.startsWith(accountId + ":"));
+        historyByAccountRegion.keySet().removeIf(key -> key.startsWith(accountId + ":"));
+        warnings = warnings.stream()
+                .filter(warning -> !warning.startsWith(accountName + " (" + providerAccountId + ")"))
+                .collect(Collectors.collectingAndThen(Collectors.toList(), Collections::unmodifiableList));
+    }
+
     public LoginActivitySnapshot latest(int limit) {
+        return latest(limit, "all", true);
+    }
+
+    public LoginActivitySnapshot latest(int limit, String view, boolean includeAppEvents) {
         if (limit < 1 || limit > 500) {
             throw new InvalidLoginActivityLimitException("Login activity limit must be between 1 and 500");
         }
         List<LoginActivityEvent> events = eventsById.values().stream()
+                .filter(event -> includeAppEvents || !"Cloud Monitoring app".equals(event.getOrigin()))
+                .filter(event -> "all".equals(view)
+                        || "sign-ins".equals(view) && "Sign-ins".equals(event.getCategory())
+                        || "admin".equals(view) && !"Sign-ins".equals(event.getCategory()))
                 .sorted(Comparator.comparing(LoginActivityEvent::getEventTime).reversed())
                 .limit(limit)
                 .collect(Collectors.toList());
-        return new LoginActivitySnapshot(events, lastUpdated, refreshing.get(), warnings);
+        boolean historyPending = historyByAccountRegion.values().stream()
+                .anyMatch(state -> !state.complete || !state.adminComplete);
+        return new LoginActivitySnapshot(events, lastUpdated, refreshing.get(), historyPending, warnings);
     }
 
     private void synchronizeAccount(CloudAccount account, Instant refreshTime, List<String> refreshWarnings) {
-        AwsAccountRoleService.MonitoringSession session;
-        try {
-            session = awsAccountRoleService.openMonitoringSession(account);
+        try (AwsAccountRoleService.MonitoringSession session =
+                     awsAccountRoleService.openMonitoringSession(account)) {
+            List<String> regions = discoverRegions(account, session, refreshWarnings);
+            for (String regionName : regions) {
+                String scanKey = account.getId() + ":" + regionName;
+                Instant earliest = refreshTime.minus(EVENT_HISTORY_RETENTION);
+                Instant previousScan = lastScannedByAccountRegion.get(scanKey);
+                Instant startTime = previousScan == null
+                        ? refreshTime.minus(RESCAN_OVERLAP) : previousScan.minus(RESCAN_OVERLAP);
+                if (startTime.isBefore(earliest)) {
+                    startTime = earliest;
+                }
+
+                try (CloudTrailClient client = session.createCloudTrailClient(Region.of(regionName))) {
+                    lookupEvents(client, account, regionName, startTime, refreshTime,
+                            null, 0, false, refreshTime.minus(RESCAN_OVERLAP), refreshWarnings);
+                    lastScannedByAccountRegion.put(scanKey, refreshTime);
+                    BackfillState history = historyByAccountRegion.computeIfAbsent(scanKey,
+                            key -> new BackfillState(earliest, refreshTime.minus(RESCAN_OVERLAP)));
+                    if (!history.adminComplete) {
+                        history.adminNextToken = lookupEvents(client, account, regionName, history.startTime,
+                                history.endTime, history.adminNextToken, 1, true, refreshTime, refreshWarnings);
+                        history.adminComplete = history.adminNextToken == null;
+                    }
+                    if (!history.complete) {
+                        history.nextToken = lookupEvents(client, account, regionName, history.startTime,
+                                history.endTime, history.nextToken, 1, false, refreshTime, refreshWarnings);
+                        history.complete = history.nextToken == null;
+                    }
+                } catch (CloudTrailException | SdkClientException exception) {
+                    refreshWarnings.add(cloudTrailWarning(account, regionName, exception));
+                    LOGGER.warn("Could not read CloudTrail activity events for account {} in {}.",
+                            account.getProviderAccountId(), regionName, exception);
+                }
+            }
         } catch (AwsConnectionCheckException | CloudAccountIdentityMismatchException exception) {
             String warning = account.getName() + " (" + account.getProviderAccountId()
                     + "): " + exception.getMessage();
             refreshWarnings.add(warning);
             LOGGER.warn("Could not establish an AWS monitoring session for account {}.",
                     account.getProviderAccountId(), exception);
-            return;
-        }
-
-        List<String> regions = discoverRegions(account, session, refreshWarnings);
-        for (String regionName : regions) {
-            String scanKey = account.getId() + ":" + regionName;
-            Instant earliest = refreshTime.minus(EVENT_HISTORY_RETENTION);
-            Instant previousScan = lastScannedByAccountRegion.get(scanKey);
-            Instant startTime = previousScan == null ? earliest : previousScan.minus(RESCAN_OVERLAP);
-            if (startTime.isBefore(earliest)) {
-                startTime = earliest;
-            }
-
-            try (CloudTrailClient client = session.createCloudTrailClient(Region.of(regionName))) {
-                lookupEvents(client, account, regionName, startTime, refreshTime, refreshWarnings);
-                lastScannedByAccountRegion.put(scanKey, refreshTime);
-            } catch (CloudTrailException | SdkClientException exception) {
-                refreshWarnings.add(cloudTrailWarning(account, regionName, exception));
-                LOGGER.warn("Could not read CloudTrail activity events for account {} in {}.",
-                        account.getProviderAccountId(), regionName, exception);
-            }
         }
     }
 
@@ -142,14 +177,16 @@ public class LoginActivityService {
             if (!regions.isEmpty()) {
                 return regions;
             }
-            refreshWarnings.add(account.getName() + ": AWS returned no enabled regions; checking "
+            refreshWarnings.add(account.getName() + " (" + account.getProviderAccountId()
+                    + "): AWS returned no enabled regions; checking "
                     + defaultRegion + " only.");
         } catch (Ec2Exception | SdkClientException exception) {
             String errorCode = exception instanceof Ec2Exception
                     && ((Ec2Exception) exception).awsErrorDetails() != null
                     ? ((Ec2Exception) exception).awsErrorDetails().errorCode()
                     : exception.getClass().getSimpleName();
-            refreshWarnings.add(account.getName() + ": Could not discover enabled AWS regions ("
+            refreshWarnings.add(account.getName() + " (" + account.getProviderAccountId()
+                    + "): Could not discover enabled AWS regions ("
                     + errorCode + "); checking " + defaultRegion
                     + " only. Grant ec2:DescribeRegions for full regional coverage.");
             LOGGER.warn("Could not discover AWS regions for account {}.",
@@ -158,14 +195,20 @@ public class LoginActivityService {
         return Collections.singletonList(defaultRegion);
     }
 
-    private void lookupEvents(CloudTrailClient client, CloudAccount account, String region,
-                              Instant startTime, Instant endTime, List<String> refreshWarnings) {
-        String nextToken = null;
+    private String lookupEvents(CloudTrailClient client, CloudAccount account, String region,
+                                Instant startTime, Instant endTime, String nextToken, int maxPages,
+                                boolean adminOnly,
+                                Instant alertCutoff, List<String> refreshWarnings) {
+        int pages = 0;
         do {
             LookupEventsRequest.Builder request = LookupEventsRequest.builder()
                     .startTime(startTime)
                     .endTime(endTime)
                     .maxResults(MAX_RESULTS_PER_REQUEST);
+            if (adminOnly) {
+                request.lookupAttributes(LookupAttribute.builder()
+                        .attributeKey(LookupAttributeKey.READ_ONLY).attributeValue("false").build());
+            }
             if (nextToken != null) {
                 request.nextToken(nextToken);
             }
@@ -182,18 +225,21 @@ public class LoginActivityService {
                     }
                     LoginActivityEvent previous = eventsById.put(activityEvent.getId(), activityEvent);
                     if (previous == null
-                            && !activityEvent.getEventTime().isBefore(endTime.minus(RESCAN_OVERLAP))) {
-                        alertService.evaluateActivityEvent(activityEvent);
+                            && !activityEvent.getEventTime().isBefore(alertCutoff)) {
+                        alertService.evaluateActivityEvent(activityEvent, account.getId());
                     }
                 } catch (JsonProcessingException | IllegalArgumentException exception) {
-                    refreshWarnings.add(account.getName() + ": Could not parse a CloudTrail activity event in "
+                    refreshWarnings.add(account.getName() + " (" + account.getProviderAccountId()
+                            + "): Could not parse a CloudTrail activity event in "
                             + region + ".");
                     LOGGER.warn("Could not parse a CloudTrail activity event for account {} in {}.",
                             account.getProviderAccountId(), region, exception);
                 }
             }
             nextToken = response.nextToken();
-        } while (nextToken != null);
+            pages++;
+        } while (nextToken != null && (maxPages == 0 || pages < maxPages));
+        return nextToken;
     }
 
     private String cloudTrailWarning(CloudAccount account, String region, RuntimeException exception) {
@@ -211,18 +257,34 @@ public class LoginActivityService {
         eventsById.entrySet().removeIf(entry -> entry.getValue().getEventTime().isBefore(earliest));
     }
 
+    private static class BackfillState {
+        private final Instant startTime;
+        private final Instant endTime;
+        private volatile String nextToken;
+        private volatile boolean complete;
+        private volatile String adminNextToken;
+        private volatile boolean adminComplete;
+
+        private BackfillState(Instant startTime, Instant endTime) {
+            this.startTime = startTime;
+            this.endTime = endTime;
+        }
+    }
+
     public static class LoginActivitySnapshot {
 
         private final List<LoginActivityEvent> events;
         private final Instant lastUpdated;
         private final boolean refreshing;
+        private final boolean historyPending;
         private final List<String> warnings;
 
         private LoginActivitySnapshot(List<LoginActivityEvent> events, Instant lastUpdated,
-                                      boolean refreshing, List<String> warnings) {
+                                      boolean refreshing, boolean historyPending, List<String> warnings) {
             this.events = events;
             this.lastUpdated = lastUpdated;
             this.refreshing = refreshing;
+            this.historyPending = historyPending;
             this.warnings = warnings;
         }
 
@@ -236,6 +298,10 @@ public class LoginActivityService {
 
         public boolean isRefreshing() {
             return refreshing;
+        }
+
+        public boolean isHistoryPending() {
+            return historyPending;
         }
 
         public List<String> getWarnings() {

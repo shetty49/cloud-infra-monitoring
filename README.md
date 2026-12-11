@@ -21,6 +21,7 @@ Repository: <https://github.com/shetty49/cloud-infra-monitoring>
 | Billing | Generate a daily cost summary, view AWS Cost Explorer service/usage-type costs, and view reported Free Tier offer usage. |
 | Alerts | Review important successful changes, sustained EC2 CPU usage, and optional monthly budget conditions. Acknowledge or dismiss alerts. |
 | Resources | Search resources indexed by AWS Resource Explorer and refine the results in the browser. |
+| Architecture | Explore account/Region-specific network configuration, indexed services, and the app's observed AWS API endpoints. |
 
 This app reads AWS data through AWS APIs. It does not create, modify, or delete AWS resources.
 The only AWS role operation is `sts:AssumeRole` when you connect a target account through a role.
@@ -30,9 +31,9 @@ The only AWS role operation is `sts:AssumeRole` when you connect a target accoun
 - **Local only:** the app binds to `127.0.0.1` and has no application sign-in, user accounts,
   authorization, or tenant isolation. Do not expose it to the internet, a shared network, or
   untrusted users.
-- **Temporary storage:** the account registry and billing snapshots use an in-memory H2 database.
-  Activity, alert rules, alerts, and caches are also held in memory. Restarting the app clears
-  this data.
+- **Storage:** the account registry and billing snapshots are stored in PostgreSQL and survive
+  restarts. Activity, alert rules, alerts, and caches are still held in memory and are cleared on
+  restart.
 - **AWS account setup is not automated:** this app can verify and use an existing IAM role, but
   it does not create target-account roles, change trust policies, enable AWS services, or connect
   AWS Organizations for you. An AWS administrator must prepare cross-account access.
@@ -43,6 +44,9 @@ The only AWS role operation is `sts:AssumeRole` when you connect a target accoun
   Slack, or pager notifications.
 - **AWS only today:** OCI registration is disabled until an OCI identity-verification and service
   integration are implemented.
+- **Network coverage is partial:** the topology shows supported AWS configuration where permitted,
+  not observed traffic or proof of reachability. Network ACLs and host firewalls are not collected.
+  App endpoint/DNS observations are a separate view.
 - **Billing is an estimate/view of AWS data, not an invoice:** Cost Explorer data can be delayed,
   estimated, or adjusted later.
 
@@ -90,6 +94,70 @@ Install these on the computer where the app will run:
 
 The commands below use a macOS/Linux shell. On Windows, use the equivalent PowerShell syntax and
 make sure Maven and the app use the intended JDK 8.
+
+## Database (PostgreSQL)
+
+Start a local PostgreSQL with Docker before the app (data lives in the `pgdata` volume):
+
+```bash
+docker compose up -d
+```
+
+Flyway creates the tables on startup. Add a new `V2__description.sql` file for each later schema
+change; Hibernate only validates the schema (`ddl-auto=validate`). On AWS, point `DB_URL`,
+`DB_USERNAME`, and `DB_PASSWORD` at an RDS instance or a separate EC2 PostgreSQL.
+
+## Docker image and CI
+
+The [workflow](.github/workflows/docker-publish.yml) runs the tests and, on every push to `main`,
+pushes `<dockerhub-user>/<image-name>:latest` and `:<short-sha>` to Docker Hub. An optional third
+job SSHes into your EC2 host and restarts the container; it only runs when the repository variable
+`DEPLOY_TO_EC2` is `true`.
+
+### One settings file
+
+All deployment values live in one git-ignored file:
+
+```bash
+cp deploy/deploy.env.example deploy/deploy.env   # then fill it in
+```
+
+It holds the Docker Hub username/token, image name, GitHub repo and branch, the database
+connection, AWS settings, and the optional EC2 deploy settings. Then:
+
+```bash
+scripts/publish.sh "Describe your change"
+```
+
+The script validates the file, uploads the CI secrets and variables with the GitHub CLI (`gh`,
+if installed and logged in; otherwise add `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` under the
+repository's Settings > Secrets and variables > Actions), runs `mvn verify` (skip with
+`SKIP_TESTS=1`), commits everything with your message, and pushes, which triggers CI.
+
+### Running on EC2
+
+Copy `deploy/docker-compose.prod.yml` and your `deploy/deploy.env` to `~/cloud-monitoring` on the
+host (as `docker-compose.prod.yml` and `deploy.env`), then:
+
+```bash
+docker compose --env-file deploy.env -f docker-compose.prod.yml up -d
+```
+
+The container binds `0.0.0.0` (`SERVER_ADDRESS`). The app has no login, so restrict the security
+group to your own IP.
+
+### AWS credentials and extra accounts on EC2
+
+Browser sign-in needs the AWS CLI and a local browser, so the Accounts page hides it when the app
+is not bound to localhost. On EC2 the app uses the instance role (or `AWS_ACCESS_KEY_ID` /
+`AWS_SECRET_ACCESS_KEY` if set). Credential order is: the local sign-in profile, then environment
+variables, then the instance role. To monitor any AWS account from EC2:
+
+1. In the target account, create the read-only role (default name `CloudMonitoringReadOnly`).
+2. Add a trust policy allowing the EC2 instance role's ARN to `sts:AssumeRole`.
+3. Give the instance role `sts:AssumeRole` on that role ARN.
+4. On the Accounts page enter the account ID (and role ARN if the name differs), choose
+   **Verify AWS access**, then **Add account**.
 
 ## Start the application
 
@@ -151,6 +219,7 @@ Wait until Spring Boot reports that it has started. In another browser tab, open
 - Accounts: <http://127.0.0.1:8080/accounts.html>
 - Activity: <http://127.0.0.1:8080/activity.html>
 - Resources: <http://127.0.0.1:8080/resources.html>
+- Architecture: <http://127.0.0.1:8080/architecture.html>
 - Alerts: <http://127.0.0.1:8080/alerts.html>
 - Health check: <http://127.0.0.1:8080/actuator/health>
 
@@ -204,6 +273,11 @@ setup per target account; afterward, you can register the role in the app.
 9. Select **Add account**. The registered account should now be available in the dashboard and
    monitoring pages.
 
+To remove an account, choose **Remove** in the registered accounts table and confirm. The app
+deletes that account's local billing records, activity, alerts, cached inventory, and network
+observations. This does not delete AWS resources, revoke roles, or sign out the shared AWS profile.
+Other registered accounts and the organization remain unchanged.
+
 If the role ARN is blank, the app constructs
 `arn:aws:iam::<target-account-id>:role/CloudMonitoringReadOnly`. If your role has a different
 name or path, enter its complete IAM role ARN. The account ID embedded in the ARN must match the
@@ -237,6 +311,7 @@ Have an AWS administrator review your organization’s permission and resource-s
 | Service cost breakdown | `ce:GetCostAndUsage`. |
 | Free Tier usage | `freetier:GetFreeTierUsage`. |
 | Resource inventory | `resource-explorer-2:Search` and a usable default Resource Explorer view in the configured search Region. |
+| Architecture network topology | `ec2:DescribeRegions`, `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeRouteTables`, `ec2:DescribeSecurityGroups`, `ec2:DescribeInternetGateways`, `ec2:DescribeNatGateways`, `ec2:DescribeVpcEndpoints`, `ec2:DescribeTransitGateways`, `ec2:DescribeTransitGatewayAttachments`, `ec2:DescribeTransitGatewayRouteTables`, `ec2:SearchTransitGatewayRoutes`, `ec2:DescribeNetworkInterfaces`, `ec2:DescribeInstances`, `ec2:DescribeNetworkAcls`, `elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeListeners`, `elasticloadbalancing:DescribeTargetGroups`, `elasticloadbalancing:DescribeTargetHealth`, and `rds:DescribeDBInstances` (the last seven power the flow diagram). |
 | EC2 CPU alerts | `ec2:DescribeRegions`, `ec2:DescribeInstances`, and `cloudwatch:GetMetricData`. |
 
 Cost Explorer and Free Tier APIs are called in `us-east-1`. Resource Explorer uses
@@ -270,7 +345,7 @@ summary contains:
 
 The app stores the first report generated for an account on a UTC calendar day. Generating again
 that day reuses the saved snapshot; it does not refresh the AWS cost data. The report history
-shows up to 365 saved snapshots, subject to the in-memory H2 database being available.
+shows up to 365 saved snapshots, subject to the PostgreSQL database being available.
 
 #### Service costs and Free Tier usage
 
@@ -309,10 +384,14 @@ CloudTrail. An assumed-role event may identify a role session rather than the hu
 it; the app displays the recorded identity and does not guess the person.
 
 The app checks registered AWS accounts every 30 seconds and the open browser page refreshes its
-activity data periodically. Up to 500 recent events are returned by the API. CloudTrail Event
-History retains up to 90 days of management events. The app reads this Event History; it does not
-require you to create a trail for these management-event lookups. On a first scan, the app can
-query that history; after that, it re-scans with an overlap to catch late events.
+activity data periodically. The activity type and the **Include Cloud Monitor activity** checkbox
+are applied before the newest 500 events are selected; other filters search those loaded events.
+The checkbox is off by default to keep the app's own role sessions from crowding out human activity.
+CloudTrail Event History retains up to 90 days of management events. The app reads this Event History;
+it does not require you to create a trail for these management-event lookups. Recent activity is
+checked first, and older history is loaded in bounded pages per Region per polling cycle. A separate
+write-event backfill helps administrative changes appear before the full history has loaded. The page
+indicates when older history is still loading. Subsequent scans overlap to catch late events.
 
 This is not a universal authentication log. It does not capture sign-ins to the Cloud Monitoring
 web page, third-party identity-provider events that are not in CloudTrail, or CloudTrail data
@@ -339,7 +418,8 @@ An optional monthly budget can raise a **high** alert when the forecast reaches 
 daily billing report is generated or its saved snapshot is reused. It does not make an extra
 Cost Explorer request.
 
-Alerts can be acknowledged or dismissed. Dismissing an alert is not the same as fixing the
+Activity alerts are evaluated for newly discovered recent events, not historical backfill; an empty
+alert list can mean no enabled rule has matched. Alerts can be acknowledged or dismissed. Dismissing an alert is not the same as fixing the
 underlying AWS condition. Some critical actions include disabling/stopping CloudTrail, changing
 role trust, changing access keys, or deleting critical resources. CPU and budget alerts update as
 the condition changes. The page also displays monitoring warnings when permissions or AWS
@@ -362,6 +442,58 @@ the index report time, not the resource’s health or last-modified time.
 The app does not configure Resource Explorer. Enable it and set up a default view in the search
 Region in AWS first. To search across Regions, configure an aggregator index in that Region and
 enable indexing in the Regions you want included.
+
+### Architecture — network, services, and app connections
+
+Open <http://127.0.0.1:8080/architecture.html>, select a registered AWS account and Region, and
+choose a view:
+
+- **Network topology:** discovered VPCs contain Availability Zones and subnets. Each subnet shows
+  its explicit route-table association, or its VPC's main route table when the association is
+  implicit. Attached internet gateways, NAT gateways, VPC endpoints, transit gateways, attachments,
+  transit gateway route tables, and network interfaces are shown when AWS reports them. Select,
+  hover, or keyboard-focus a resource to inspect its details, including route destinations and
+  targets, interface IP addresses, and security-group inbound/outbound rules. Expand a VPC's
+  configuration to inspect its route tables and security groups even if unattached.
+- **Service inventory:** resources owned by the selected account in the chosen Region or global
+  scope, as indexed by Resource Explorer. Resources are grouped by service, not connected by
+  invented dependency arrows or assigned guessed application tiers.
+- **App API connections:** endpoints contacted by this monitoring app for the selected account.
+  Select, hover, or keyboard-focus an endpoint for its service, hostname, port, operations, result,
+  and recent DNS answers. **Refresh DNS observations** asks the local resolver for fresh answers.
+
+Network discovery is read-only, cached for one minute per account and Region, and refreshed while
+the page is open; **Refresh AWS discovery** bypasses the cache. Service inventory uses the separate
+15-minute Resource Explorer cache and its indexing/aggregator coverage; on that tab the refresh
+button also bypasses this cache. Inventory is limited to 1,000 returned results and can be
+incomplete; warnings and truncation are shown. Individual network operations can fail independently:
+the page identifies missing permissions or other AWS failures instead of treating inaccessible
+resources as absent. Organization SCPs can deny calls even when the role has an IAM allow.
+
+These are configuration and inventory views, not a network reachability analyzer or observed
+traffic. Route entries do not establish which path traffic actually took; a subnet with an internet
+route is not necessarily reachable. Network ACLs, peering details, transit gateway route-table
+associations and propagation, load balancer target groups, application dependencies, and complete
+cross-account topology are not yet collected. Network interfaces show placement, not an inferred
+application architecture. AWS explains [subnet route tables](https://docs.aws.amazon.com/vpc/latest/userguide/subnet-route-tables.html)
+and [transit gateways](https://docs.aws.amazon.com/vpc/latest/tgw/what-is-transit-gateway.html);
+its [architecture icons](https://aws.amazon.com/architecture/icons/) are a reference for diagram
+conventions.
+
+The shared AWS SDK interceptor records the local account record ID, service name, operation,
+endpoint scheme/hostname/port, timestamps, outcome, and HTTP status when available. The ID is
+Cloud Monitoring's local ID, not the AWS account number. It does not record request paths, query
+strings, headers, credentials, or request/response bodies. Observations and DNS answers live only
+in memory and reset on restart. A failed DNS lookup or missing endpoint observation is shown as
+such; the app does not substitute guessed AWS IP addresses.
+
+The browser-to-app line represents the configured local listener, not a capture of incoming
+browser sessions. Observed AWS endpoint hostnames and DNS answers do not prove that a firewall
+allows traffic to those addresses.
+AWS's published [service endpoints](https://docs.aws.amazon.com/general/latest/gr/rande.html)
+and [IP address ranges](https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html)
+are dynamic references, not a complete list of every service's current DNS answers or your
+network's allow rules.
 
 ### Accounts — local account registry
 
@@ -387,7 +519,11 @@ returned by `GET /api/v1/accounts`, not the AWS 12-digit account number.
 | `POST` | `/api/v1/organizations/{organizationId}/accounts` | Verify and register an AWS account under a local organization. |
 | `GET` | `/api/v1/organizations/{organizationId}/accounts` | List accounts under one local organization. |
 | `GET` | `/api/v1/accounts` | List all registered accounts. |
+| `DELETE` | `/api/v1/accounts/{accountId}` | Remove an account and its locally stored monitoring data. |
 | `POST` | `/api/v1/accounts/{accountId}/connection-test` | Verify access for a registered account. |
+| `GET` | `/api/v1/architecture/network?accountId={accountId}` | Read the listener and endpoint observations for one registered local account ID. |
+| `GET` | `/api/v1/architecture/network?accountId={accountId}&refreshDns=true` | Refresh DNS answers for that account's observed endpoint hostnames. |
+| `GET` | `/api/v1/architecture/topology?accountId={accountId}&region=us-east-1&refresh=false` | Discover supported AWS network configuration in an enabled Region; `refresh=true` bypasses the one-minute cache. |
 
 Example request to verify an account before registration:
 
@@ -422,7 +558,7 @@ The sign-in endpoint is available only when the app binds to a loopback address.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/v1/activity/events?limit=100` | Get recent sign-ins and management changes. `limit` must be 1–500. |
+| `GET` | `/api/v1/activity/events?limit=100&view=admin&includeAppEvents=false` | Get recent activity; `view` is `all`, `sign-ins`, or `admin`, and `limit` is 1–500. Defaults include app events. `historyPending` indicates older history is loading. |
 | `GET` | `/api/v1/activity/logins?limit=100` | Legacy alias for the Activity endpoint. |
 | `GET` | `/api/v1/alerts` | Get active alerts and monitoring warnings. |
 | `GET` | `/api/v1/alerts?includeClosed=true` | Include acknowledged, dismissed, and resolved alerts. |
@@ -472,7 +608,8 @@ properties at startup with Spring Boot’s standard environment-variable or comm
 
 | Property | Default | What it controls |
 | --- | --- | --- |
-| `server.address` | `127.0.0.1` | Bind address. Keep loopback-only because the app has no user authentication. |
+| `server.address` / `SERVER_ADDRESS` | `127.0.0.1` | Bind address. Keep loopback-only because the app has no user authentication. |
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | `jdbc:postgresql://localhost:5432/cloudmonitoring`, `cloudmonitoring`, `cloudmonitoring` | PostgreSQL connection. |
 | `cloud-monitoring.aws.region` | `us-east-1` | Default AWS Region for STS, CloudTrail fallback, and Region discovery. Cost Explorer and Free Tier use `us-east-1`. |
 | `cloud-monitoring.aws.login-profile` | `cloud-monitoring-java-login` | AWS CLI profile passed to `aws login`. |
 | `cloud-monitoring.aws.credentials-profile` | `cloud-monitoring-java-login-sdk` | AWS SDK profile used for AWS credentials. |
@@ -596,7 +733,7 @@ permissions, and service setup.
 ```mermaid
 flowchart LR
     Browser[Local browser UI] -->|HTTP / JSON| App[Spring Boot application]
-    App -->|Organizations and account metadata| H2[(In-memory H2)]
+    App -->|Organizations and account metadata| H2[(PostgreSQL)]
     App -->|AWS SDK using local profile| Source[AWS source identity]
     Source -->|Same-account read calls| AWS[AWS APIs]
     Source -->|STS AssumeRole| Target[Target-account read-only role]
@@ -607,8 +744,9 @@ flowchart LR
 The browser pages are static HTML, CSS, and JavaScript served by Spring Boot. REST controllers
 validate requests and delegate to service classes. AWS access is isolated behind the account-role
 service, while billing, activity, inventory, and alert services implement their respective
-features. JPA repositories store account and billing records in the local H2 database; the
-database is configured in memory for this development version.
+features. JPA repositories store account and billing records in PostgreSQL; the schema is
+created and versioned by Flyway migrations in `src/main/resources/db/migration`. Tests use an
+in-memory H2 database in PostgreSQL mode.
 
 ### Main source folders
 
@@ -620,6 +758,7 @@ database is configured in memory for this development version.
 | `src/main/java/com/cloudmonitoring/billing/` | Cost Explorer queries, daily costs, reports, and Free Tier usage. |
 | `src/main/java/com/cloudmonitoring/alerts/` | Alert rules, event-based alerts, CPU monitoring, and alert API. |
 | `src/main/java/com/cloudmonitoring/inventory/` | Resource Explorer search and inventory API. |
+| `src/main/java/com/cloudmonitoring/architecture/` | Per-account AWS endpoint recording and network snapshot API. |
 | `src/main/resources/static/` | Browser pages and front-end JavaScript/CSS. |
 | `src/test/java/` | Unit and application tests. |
 

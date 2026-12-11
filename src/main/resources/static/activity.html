@@ -5,35 +5,39 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f5f7fb">
     <title>Activity | Cloud Monitor</title>
-    <link rel="stylesheet" href="/app.css?v=inventory-1">
-    <script src="/activity.js?v=activity-filters-2" defer></script>
-    <script src="/alerts-notifications.js?v=alerts-2" defer></script>
+    <link rel="stylesheet" href="/app.css?v=topology-3">
+    <script src="/activity.js?v=activity-views-1" defer></script>
+    <script src="/alerts-notifications.js?v=activity-views-1" defer></script>
 </head>
 <body>
 <div class="app-shell">
     <aside class="sidebar" aria-label="Main navigation">
-        <a class="brand" href="/" aria-label="Cloud Monitor home">
+        <a class="brand" href="/?v=topology-3" aria-label="Cloud Monitor home">
             <span class="brand-mark" aria-hidden="true">C</span>
             <span>Cloud Monitor</span>
         </a>
         <nav class="navigation">
-            <a class="nav-link" href="/">
+            <a class="nav-link" href="/?v=topology-3">
                 <span class="nav-icon" aria-hidden="true">$</span>
                 Billing
             </a>
-            <a class="nav-link" href="/accounts.html">
+            <a class="nav-link" href="/accounts.html?v=topology-3">
                 <span class="nav-icon" aria-hidden="true">▤</span>
                 Accounts
             </a>
-            <a class="nav-link" href="/resources.html">
+            <a class="nav-link" href="/resources.html?v=topology-3">
                 <span class="nav-icon" aria-hidden="true">▦</span>
                 Resources
             </a>
-            <a class="nav-link active" href="/activity.html" aria-current="page">
+            <a class="nav-link" href="/architecture.html?v=topology-3">
+                <span class="nav-icon" aria-hidden="true">⇢</span>
+                Architecture
+            </a>
+            <a class="nav-link active" href="/activity.html?v=topology-3" aria-current="page">
                 <span class="nav-icon" aria-hidden="true">⌁</span>
                 Activity
             </a>
-            <a class="nav-link" href="/alerts.html">
+            <a class="nav-link" href="/alerts.html?v=topology-3">
                 <span class="nav-icon" aria-hidden="true">!</span>
                 Alerts
                 <span id="alert-badge" class="activity-badge" hidden></span>
@@ -97,6 +101,10 @@
                             <option value="30" selected>Last 30 days</option>
                             <option value="90">Last 90 days</option>
                         </select>
+                    </label>
+                    <label class="activity-app-toggle">
+                        <input id="activity-include-app" type="checkbox">
+                        Include Cloud Monitor activity
                     </label>
                     <details id="activity-advanced-filters" class="activity-advanced-filters">
                         <summary>
@@ -198,13 +206,14 @@
                 role, resource, request, and response AWS recorded; when a shared role hides the human identity,
                 CloudTrail may only identify the role/session. Event History covers up to 90 days per Region and
                 does not include Cloud Monitor UI sign-ins or external identity providers. Full enabled-Region
-                coverage requires `ec2:DescribeRegions` and `cloudtrail:LookupEvents`.
+                coverage requires `ec2:DescribeRegions` and `cloudtrail:LookupEvents`. Cloud Monitor's own
+                activity is hidden by default. Recent events are checked first; older history loads gradually.
             </p>
         </aside>
 
         <footer class="page-footer">
             <span id="activity-updated">No CloudTrail check completed yet</span>
-            <span>Sign-in notifications appear while this app is open. Up to 500 recent events are loaded.</span>
+            <span>Up to 500 events per activity view are loaded; other filters apply to those loaded events.</span>
         </footer>
     </main>
 </div>

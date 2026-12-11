@@ -176,6 +176,11 @@ public class BillingDetailsService {
         return response;
     }
 
+    public synchronized void removeAccount(String accountId) {
+        costCache.keySet().removeIf(key -> accountId.equals(key.accountId));
+        freeTierCache.remove(accountId);
+    }
+
     private CloudAccount requireAwsAccount(String cloudAccountId) {
         CloudAccount account = cloudAccountService.findById(cloudAccountId);
         if (account.getProvider() != CloudProvider.AWS) {
