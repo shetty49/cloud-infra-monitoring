@@ -1,0 +1,15 @@
+# App only, for use with RDS or any external Postgres (set DB_URL in deploy.env).
+# Run on the EC2 host:  docker compose --env-file deploy.env -f docker-compose.rds.yml up -d
+services:
+  cloud-monitoring:
+    image: ${DOCKERHUB_USERNAME}/${IMAGE_NAME:-cloud-monitoring}:latest
+    container_name: cloud-monitoring
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: ${DB_URL:?Set DB_URL in deploy.env}
+      DB_USERNAME: ${DB_USERNAME:-cloudmonitoring}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in deploy.env}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      CLOUD_MONITORING_AWS_REGION: ${AWS_REGION:-us-east-1}

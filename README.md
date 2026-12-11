@@ -148,6 +148,9 @@ docker compose --env-file deploy.env -f docker-compose.prod.yml up -d
 The container binds `0.0.0.0` (`SERVER_ADDRESS`). The app has no login, so restrict the security
 group to your own IP.
 
+For a complete, explained walkthrough (VPC, security groups, IAM, RDS, EC2, DNS/HTTPS), see
+[docs/aws-deployment.md](docs/aws-deployment.md).
+
 ### AWS credentials and extra accounts on EC2
 
 Browser sign-in needs the AWS CLI and a local browser, so the Accounts page hides it when the app
